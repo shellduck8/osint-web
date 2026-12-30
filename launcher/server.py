@@ -986,6 +986,55 @@ class Scan:
             threading.Thread(target=run, args=item, daemon=True).start()
         return True
 
+    # "queued" and "running" are only left over in a scan that isn't active when the launcher was closed
+    RETRY, CONTINUE = ("failed", "noanswer"), ("partial", "stopped", "queued", "running")
+
+    def _unfinished(self, states):
+        """The tools in one of these states: {user: {tool: command}}. Empty while the scan is running."""
+        if self.active:
+            return {}
+        work, gone = {}, self._dropped()
+        for user, target in self.targets.items():
+            if user in gone or target.get("queued"):
+                continue
+            names = [tool for tool, row in target["tools"].items() if row["state"] in states]
+            commands = tool_commands(user, self.deep and not target.get("via")) if names else {}
+            tools = {t: commands[t] for t in names if t in commands and installed(commands[t])}
+            if tools or "Page reader" in names or "Profile reader" in names:
+                work[user] = tools
+        return work
+
+    def again(self, states):
+        """Runs those tools once more. What they found before stays. A tool that ran out of time gets twice as long."""
+        with self.lock:
+            work = self._unfinished(states)
+            if not work:
+                return False
+            self.stop_flag = False
+            self.active += len(work)
+            for user, commands in work.items():
+                target = self.targets[user]
+                for tool in commands:
+                    if target["tools"][tool]["state"] == "partial":
+                        longer = target.setdefault("longer", {})
+                        longer[tool] = longer.get(tool, 1) * 2
+                    target.get("notes", {}).pop(tool, None)
+                    self._state(user, tool, "queued")
+
+        def run(user, commands):
+            try:
+                with self.turn:
+                    self._run_tools(user, commands)
+                self._follow()
+            except Exception as error:
+                print(f"again: {error!r}", flush=True)
+            finally:
+                self._finished()
+
+        for item in work.items():
+            threading.Thread(target=run, args=item, daemon=True).start()
+        return True
+
     def _start_tools(self, user, commands):
         jobs = [threading.Thread(target=self._job, args=(user, tool, cmd), daemon=True)
                 for tool, cmd in commands.items() if installed(cmd)]
@@ -1031,7 +1080,7 @@ class Scan:
             start = time.time()
             self._state(user, tool, "running")
             try:
-                limit = time_limit(tool, self.deep and not self.targets[user].get("via"))
+                limit = time_limit(tool, self.deep and not self.targets[user].get("via")) * self.targets[user].get("longer", {}).get(tool, 1)
                 state = run_tool(cmd, Parser(tool, user, self), limit, self._register, lambda: self.stop_flag)
             except Exception as error:  # one broken tool must not end the scan
                 print(f"{tool}: {error!r}", flush=True)
@@ -1546,6 +1595,8 @@ class Scan:
             rows = [{"value": row["value"], "kind": row["kind"], "from": row["via"]["from"], "mine": row["mine"],
                      "skip": row["skip"]} for row in self._candidates()]
             return {"id": self.id, "rev": self.rev, "created": self.created, "deep": self.deep, "auto": self.auto, "optimize": self.optimize, "capped": self.capped,
+                    "again": {name: sum(max(1, len(tools)) for tools in self._unfinished(states).values())
+                              for name, states in (("retry", self.RETRY), ("continue", self.CONTINUE))},
                     "numbers": {ref[7:]: mark for ref, mark in self.marks.items() if ref.startswith("number|") and mark},
                     "removed": self.removed, "queue": [u for u, t in self.targets.items() if t.get("queued")],
                     "waiting": [row for row in rows if not row["mine"]],
@@ -1974,6 +2025,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"error": "There is nothing left to search deeper there."}, 400)
             elif action == "remove" and str(data.get("value", "")).strip():
                 scan.remove(str(data["value"]), data.get("back") is True)
+            elif action in ("retry", "continue"):
+                if not scan.again(scan.RETRY if action == "retry" else scan.CONTINUE):
+                    return self.send({"error": "There is nothing to run again right now."}, 400)
             elif action == "further":
                 if not scan.even_deeper():
                     return self.send({"error": "There is nothing new to try yet. Mark more accounts as yours first."}, 400)

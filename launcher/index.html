@@ -583,7 +583,16 @@ function panel() {
   $("n-phones").textContent = scan ? scan.leads.filter(l => l.kind === "phone").length || "" : "";
   $("empty").hidden = !!scan; $("stop").hidden = !(scan && scan.running);
   if (!scan) return $("tools").replaceChildren("No scan running.");
-  const rows = [];
+  const rows = [], again = (action, text, title) => {
+    const n = (scan.again || {})[action];
+    if (!n || scan.running) return [];
+    const b = el("button", {textContent:`${text} (${n})`, title});
+    b.onclick = () => { b.disabled = true; api(action, {id:scanId}).then(() => load(true)).catch(e => { b.disabled = false; fail(e); }); };
+    return [b];
+  };
+  const buttons = [...again("retry", "Retry failed", "Runs every tool that failed or got no answer again."),
+                   ...again("continue", "Continue", "Runs every tool that wasn't finished again. A tool that reached its time limit gets twice as long. What it already found stays.")];
+  if (buttons.length) rows.push(el("div", {className:"buttons", style:"margin:0 0 10px"}, ...buttons));
   for (const t of scan.targets) {
     if (scan.targets.length > 1) rows.push(el("div", {textContent:t.user + (t.via ? ", followed lead" : ""), style:"margin-top:6px;color:var(--text)"}));
     for (const [name, s] of Object.entries(t.tools)) rows.push(el("div", {className:"row"}, el("span", {textContent:name}), el("span", {className:"s-" + s.state, textContent:STATE_TEXT[s.state] + (s.secs ? `, ${s.secs}s` : "")})));
