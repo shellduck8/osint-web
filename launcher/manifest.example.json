@@ -1,0 +1,26 @@
+{
+  "tool_email_adapter": {
+    "kind": "email",
+    "argv_template": [
+      "/home/<wsl-user>/osint-launcher/src/tool_email_adapter/adapter.py",
+      "--email",
+      "{target}"
+    ],
+    "cwd": "tool_email_adapter",
+    "timeout_s": 90,
+    "flags": ["json", "contact"],
+    "interpreter": "/home/<wsl-user>/osint-launcher/venvs/tool-email-adapter/bin/python"
+  },
+  "tool_dual_adapter": {
+    "kind": "both",
+    "argv_template": [
+      "/home/<wsl-user>/osint-launcher/src/tool_dual_adapter/adapter.py",
+      "--target",
+      "{target}"
+    ],
+    "cwd": "tool_dual_adapter",
+    "timeout_s": 90,
+    "flags": ["json", "contact"],
+    "interpreter": "/home/<wsl-user>/osint-launcher/venvs/tool-dual-adapter/bin/python"
+  }
+}

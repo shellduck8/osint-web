@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSINT Web</title>
+<style>
+:root{--bg:#10151b;--panel:#171e26;--line:#2a3541;--text:#e6ebf0;--dim:#93a1af;--accent:#f0b64a;--danger:#ee7d72;--ok:#6fcf97}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:grid;grid-template:auto 1fr/1fr 340px;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+h1{font-size:16px;margin:0 10px 0 0;font-weight:600}
+h2{font-size:13px;margin:0 0 8px;font-weight:600}
+form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input[type=text],input[type=password],input[type=search],select{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font:inherit}
+#user{width:235px}#email{width:190px}
+button{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--dim)}
+button.main{background:var(--accent);border-color:var(--accent);color:#1b1405;font-weight:600}
+button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+label{display:inline-flex;gap:6px;align-items:center}
+.gap{flex:1}
+main{position:relative;min-width:0;min-height:0;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+#list{position:absolute;inset:0;overflow:auto;background:var(--bg);padding:16px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{position:sticky;top:-16px;background:var(--bg);color:var(--dim);font-weight:500}
+aside{overflow:auto;background:var(--panel);border-left:1px solid var(--line)}
+section{padding:14px 16px;border-bottom:1px solid var(--line)}
+a{color:var(--accent);overflow-wrap:anywhere}
+.dim{color:var(--dim)}
+.row{display:flex;justify-content:space-between;gap:10px}
+.buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+dl{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px}
+dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
+#empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;pointer-events:none}
+#empty p{max-width:46ch;margin:6px auto;color:var(--dim)}
+#empty strong{font-size:20px;font-weight:600}
+#error{color:var(--danger)}
+.s-running,.s-setup{color:var(--accent)}.s-failed,.s-missing,.s-noanswer{color:var(--danger)}.s-done{color:var(--ok)}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px}
+dialog{width:min(420px,calc(100vw - 32px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:20px}
+dialog::backdrop{background:#0009}
+dialog form{display:grid;gap:12px;align-items:stretch}
+dialog label{display:grid;gap:4px;align-items:stretch}
+dialog input:not([type=checkbox]),dialog textarea{width:100%}
+textarea{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font:13px/1.4 Consolas,monospace;resize:vertical}
+#import-rows{max-height:240px;overflow:auto;display:grid;gap:6px}
+#import-rows label{display:flex;gap:8px;align-items:center}
+dialog p{margin:0}
+summary{cursor:pointer}
+[hidden]{display:none!important}
+@media(max-width:800px){body{grid-template:auto 1fr 42vh/1fr}aside{border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>OSINT Web</h1>
+  <form id="form">
+    <input id="user" type="text" placeholder="Your username or Instagram link" aria-label="Username or Instagram profile link" autocomplete="off" spellcheck="false" maxlength="200">
+    <input id="email" type="text" inputmode="email" placeholder="Your email (optional)" aria-label="Your email, optional" autocomplete="off" spellcheck="false" maxlength="120">
+    <label title="Checks about 3,000 sites with Maigret instead of 500. Can take up to 25 minutes."><input id="deep" type="checkbox"> Deep scan</label>
+    <label title="Off: leads from accounts you haven't marked wait for you. On: every unmarked account counts as yours and the scan keeps building, also into accounts of other people who use the same name."><input id="auto" type="checkbox"> Assume all are mine</label>
+    <label title="Works in two passes. A quick pass finds the accounts and sorts out which can lead to an email address or phone number. You then choose where to search deeper, so no time goes to dead ends. Off: every tool runs on everything."><input id="optimize" type="checkbox" checked> Contact details first</label>
+    <button class="main">Scan</button>
+    <button type="button" id="stop" hidden>Stop</button>
+  </form>
+  <span id="error" role="alert"></span>
+  <span class="gap"></span>
+  <select id="history" aria-label="Past scans"><option value="">Past scans</option></select>
+  <button id="import">Import Instagram JSON</button>
+  <button id="insta">Connect Instagram</button>
+  <button id="tele">Connect Telegram</button>
+  <button type="button" id="buster-keys">Buster keys</button>
+  <button type="button" id="limits">Limits</button>
+  <button id="view" aria-pressed="false">List view</button>
+  <button id="fit">Fit</button>
+  <button id="csv">Export CSV</button>
+  <button type="button" id="numbers">Phone numbers</button>
+  <button type="button" id="contacts" disabled>Export contacts</button>
+</header>
+<main>
+  <canvas id="web" aria-label="Web of leads. Use List view for a text version."></canvas>
+  <div id="list" hidden></div>
+  <div id="empty"><strong>See where your username turns up</strong><p>Enter your username for a quick pass that finds your accounts and shows which can lead to an email address or phone number. Then search deeper where it pays off. Add your email to also see which sites it is registered on. Mark the accounts that are yours, and it builds on from them.</p></div>
+</main>
+<aside>
+  <section id="info" aria-live="polite"></section>
+  <section id="filters">
+    <h2>Show</h2>
+    <div><label><input type="checkbox" data-level="strong" checked> <span><i class="swatch" style="background:#6fcf97"></i>Strong <span class="dim" id="n-strong"></span></span></label></div>
+    <div><label><input type="checkbox" data-level="likely" checked> <span><i class="swatch" style="background:#f0b64a"></i>Likely <span class="dim" id="n-likely"></span></span></label></div>
+    <div><label><input type="checkbox" data-level="weak"> <span><i class="swatch" style="background:#8494a5"></i>Weak, one tool only <span class="dim" id="n-weak"></span></span></label></div>
+    <div><label><input type="checkbox" data-level="unreliable"> <span><i class="swatch" style="background:#ee7d72"></i>Probably false <span class="dim" id="n-unreliable"></span></span></label></div>
+    <div><label><input type="checkbox" id="adult"> Adult sites <span class="dim" id="n-adult"></span></label></div>
+    <div><label><input type="checkbox" id="breaches" checked> Data breaches <span class="dim" id="n-breaches"></span></label></div>
+    <div><label><input type="checkbox" id="phones" checked> <span><i class="swatch" style="background:#f58fb8"></i>Phone numbers <span class="dim" id="n-phones"></span></span></label></div>
+    <input id="search" type="search" placeholder="Find a site or lead" aria-label="Find a site or lead" style="width:100%;margin-top:10px">
+  </section>
+  <section><h2>Tools</h2><div id="tools" class="dim">No scan running.</div></section>
+</aside>
+<dialog id="import-box" aria-labelledby="import-title">
+  <form>
+    <h2 id="import-title" style="font-size:16px;margin:0">Import Instagram JSON</h2>
+    <label>Paste the JSON <textarea id="import-text" rows="7" spellcheck="false" autocomplete="off"></textarea></label>
+    <label>Or choose files from your Instagram data download <input id="import-file" type="file" accept=".json,application/json" multiple></label>
+    <input id="import-find" type="search" placeholder="Find a profile" aria-label="Find a profile" hidden>
+    <div id="import-all-row" hidden><label style="display:flex;gap:8px;align-items:center"><input id="import-all" type="checkbox"> Tick all</label></div>
+    <div id="import-rows"></div>
+    <p id="import-status" role="status" class="dim"></p>
+    <div class="buttons" style="margin:0"><button class="main" id="import-go" disabled>Scan</button><button type="button" id="import-close">Close</button></div>
+  </form>
+</dialog>
+<dialog id="insta-login" aria-labelledby="insta-title">
+  <form>
+    <h2 id="insta-title" style="font-size:16px;margin:0">Connect Instagram</h2>
+    <p class="dim">Use a spare account, never your main one: Instagram can lock accounts that tools log in with. Your password goes from this PC to Instagram and isn't saved. Only the login session is.</p>
+    <div data-r="main" style="display:grid;gap:12px">
+      <label>Instagram username <input data-f="username" type="text" autocomplete="off" spellcheck="false" maxlength="31"></label>
+      <label>Password <input data-f="password" type="password" autocomplete="off" maxlength="200"></label>
+      <details><summary>No code, or login blocked? Use a browser login</summary>
+        <p class="dim" style="margin:8px 0">Log in to the spare account on instagram.com, press F12, open Storage (Chrome: Application), then Cookies, and copy the value of "sessionid". Treat it like a password.</p>
+        <label>sessionid <input data-f="sessionid" type="password" autocomplete="off" maxlength="400"></label>
+      </details>
+    </div>
+    <div data-r="choose" hidden><p>How do you get your two-step code?</p><div class="buttons"><button type="button" data-method="whatsapp">WhatsApp</button><button type="button" data-method="sms">Text message</button><button type="button" data-method="totp">Authenticator app</button><button type="button" data-method="backup_codes">Backup code</button></div></div>
+    <label data-r="code" hidden><span data-r="code-text"></span> <input data-r="code-input" autocomplete="off" maxlength="200"></label>
+    <p data-r="status" role="status"></p>
+    <div class="buttons" style="margin:0"><button class="main" data-r="go">Log in</button><button type="button" data-r="off">Log out</button><button type="button" data-r="close">Close</button></div>
+  </form>
+</dialog>
+<dialog id="tele-login" aria-labelledby="tele-title">
+  <form>
+    <h2 id="tele-title" style="font-size:16px;margin:0">Connect Telegram</h2>
+    <p class="dim">Use a spare account if you can: Telegram can restrict accounts that tools use. The API ID, hash and number are saved on this PC. Codes and passwords aren't.</p>
+    <div data-r="main" style="display:grid;gap:12px">
+      <p>Log in at <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org</a> with the same Telegram account, open "API development tools" and create an app. Then copy these two:</p>
+      <label>API ID <input data-f="api_id" type="text" inputmode="numeric" autocomplete="off" maxlength="12"></label>
+      <label>API hash <input data-f="api_hash" type="password" autocomplete="off" maxlength="40"></label>
+      <label>Phone number of that account <input data-f="phone" type="text" inputmode="tel" placeholder="+31612345678" autocomplete="off" maxlength="30"></label>
+    </div>
+    <label data-r="code" hidden><span data-r="code-text"></span> <input data-r="code-input" autocomplete="off" maxlength="200"></label>
+    <p data-r="status" role="status"></p>
+    <div class="buttons" style="margin:0"><button class="main" data-r="go">Log in</button><button type="button" data-r="off">Log out</button><button type="button" data-r="close">Close</button></div>
+  </form>
+</dialog>
+<dialog id="numbers-dialog" aria-labelledby="numbers-title">
+  <form method="dialog">
+    <h2 id="numbers-title" style="font-size:16px;margin:0">Phone numbers in this scan</h2>
+    <p class="dim">Tick the numbers that are yours. Numbers on accounts you marked This is mine are already ticked. Only ticked numbers go into Export contacts.</p>
+    <div id="numbers-rows" style="display:grid;gap:8px;max-height:50vh;overflow:auto"></div>
+    <p id="numbers-status" role="status" class="dim"></p>
+    <div class="buttons" style="margin:0"><button class="main">Close</button></div>
+  </form>
+</dialog>
+<dialog id="limits-dialog" aria-labelledby="limits-title">
+  <form>
+    <h2 id="limits-title" style="font-size:16px;margin:0">Limits</h2>
+    <p class="dim">Changes count from the next tool or page on. A running scan keeps its leads and profiles at once. More big tools at once can make a scan slower and miss results.</p>
+    <div id="limits-rows" style="display:grid;gap:8px;max-height:50vh;overflow:auto"></div>
+    <p id="limits-status" role="status" class="dim"></p>
+    <div class="buttons" style="margin:0"><button class="main" id="limits-save">Save</button><button type="button" id="limits-default">Use defaults</button><button type="button" id="limits-close">Close</button></div>
+  </form>
+</dialog>
+<dialog id="buster-dialog" aria-labelledby="buster-title">
+  <form id="buster-form">
+    <h2 id="buster-title" style="font-size:16px;margin:0">Buster API keys</h2>
+    <p class="dim">Enter the Hunter.io API key used by Buster. Saved values cannot be viewed here.</p>
+    <label>Hunter.io API key <input id="buster-hunter-key" type="password" autocomplete="off" maxlength="300"></label>
+    <p id="buster-status" role="status" class="dim"></p>
+    <div class="buttons" style="margin:0">
+      <button class="main">Save</button>
+      <button type="button" id="buster-clear">Clear</button>
+      <button type="button" id="buster-close">Close</button>
+    </div>
+  </form>
+</dialog>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const COLORS = {strong:"#6fcf97", likely:"#f0b64a", weak:"#8494a5", unreliable:"#ee7d72"};
+const LEAD = {name:["Name","#7cc4f5"], place:["Place","#7cc4f5"], email:["Email","#7cc4f5"], phone:["Phone number","#f58fb8"], link:["Link","#7cc4f5"], username:["Other username","#d3a6f5"], avatar:["Shared picture","#7cc4f5"]};
+const LEVEL_TEXT = {strong:"Strong match", likely:"Likely match", weak:"Weak match (one tool only)", unreliable:"Probably false: this site also \"found\" a made-up name"};
+const STATE_TEXT = {queued:"Waiting", running:"Running", done:"Done", partial:"Time limit reached", failed:"Failed", stopped:"Stopped", missing:"Not installed", skipped:"Skipped", later:"Kept for the deeper pass", setup:"Needs your login", noanswer:"No answer"};
+let scan = null, scanId = null, selected = null, nodes = new Map(), edges = [], rings = [];
+let cam = {x:0, y:0, z:1}, autoFit = true, hover = null;
+
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+}
+function link(url, text) {
+  if (!/^https?:\/\//i.test(url)) return document.createTextNode(text || url);
+  return el("a", {href:url, target:"_blank", rel:"noopener noreferrer", textContent:text || url});
+}
+async function api(path, body) {
+  const r = await fetch("/api/" + path, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : undefined);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || "Something went wrong.");
+  return data;
+}
+function fail(e) { $("error").textContent = e instanceof TypeError ? "Can't reach the launcher. Is its window still open?" : e.message; }
+
+/* ---------- layout: hub, categories, sites, then shared leads on the rim ---------- */
+function visibleSites(t) {
+  return t.sites.filter(s => s.mark === "yes" || (s.mark !== "no" && document.querySelector(`[data-level=${s.level}]`).checked && (s.category !== "Adult" || $("adult").checked)));
+}
+function build() {
+  const old = nodes; nodes = new Map(); edges = []; rings = [];
+  if (!scan) return;
+  const put = (id, n) => {
+    const o = old.get(id);
+    n.id = id; n.x = o ? o.x : n.hx ?? n.tx; n.y = o ? o.y : n.hy ?? n.ty;
+    nodes.set(id, n); return n;
+  };
+  let offset = 0, lastR = 0;
+  const shown = new Map();
+  for (const t of scan.targets) {
+    const before = nodes.size;
+    const groups = new Map();
+    for (const s of visibleSites(t)) (groups.get(s.category) || groups.set(s.category, []).get(s.category)).push({s});
+    if ($("breaches").checked && t.breaches.length) groups.set("Data breaches", t.breaches.map(b => ({b})));
+    const usable = new Set(t.sites.filter(s => s.category !== "Adult" || $("adult").checked).map(s => s.ref));
+    const phones = scan.leads.filter(l => l.kind === "phone" && !shown.has(l) && l.from.some(r => usable.has(r)));
+    if ($("phones").checked && phones.length) groups.set("Phone numbers", phones.map(p => ({p})));
+    const cats = [...groups].sort((a, b) => a[0].localeCompare(b[0]));
+    const least = 0.09 * cats.reduce((a, c) => a + c[1].length, 0);
+    const weight = cats.map(c => Math.max(1, least, c[1].length)), total = weight.reduce((a, b) => a + b, 0) || 1;
+    const count = cats.reduce((a, c) => a + c[1].length, 0);
+    const first = 320, step = 78, catR = 190, room = 64;
+    let depth = 1;
+    const capacity = d => { let n = 0; for (let i = 0; i < d; i++) n += 2 * Math.PI * (first + i * step) / room; return n; };
+    while (capacity(depth) < count * 1.25) depth++;
+    const siteR = first + (depth - 1) * step, leadR = siteR + 130;
+    const refs = new Set(visibleSites(t).map(s => s.ref));
+    const mine = scan.leads.filter(l => l.kind !== "phone" && !shown.has(l) && l.from.some(r => refs.has(r)));
+    const outer = Math.max(leadR, mine.length * 52 / (2 * Math.PI));
+    const cx = rings.length ? offset + lastR + outer + 160 : 0;
+    offset = cx; lastR = outer;
+    const hub = put("u:" + t.user, {type:"user", label:t.user, r:26, color:"#f0b64a", tx:cx, ty:0, t});
+    rings.push({hub, radii:[catR, ...Array.from({length:depth}, (_, i) => first + i * step), outer], spokes:[]});
+    let angle = -Math.PI / 2;
+    const angles = new Map();
+    cats.forEach(([name, items], ci) => {
+      const span = weight[ci] / total * 2 * Math.PI, mid = angle + span / 2;
+      const cat = put(`c:${t.user}:${name}`, {type:"category", label:`${name} (${items.length})`, r:11, color:name === "Data breaches" ? "#ee7d72" : name === "Phone numbers" ? "#f58fb8" : "#c3ced9", tx:cx + catR * Math.cos(mid), ty:catR * Math.sin(mid), hx:cx, hy:0});
+      rings.at(-1).spokes.push(angle);
+      edges.push([hub, cat, 1.6]);
+      const title = i => i.s ? i.s.site : i.p ? i.p.value : i.b.source;
+      items.sort((a, b) => title(a).localeCompare(title(b)));
+      const perSlot = Math.min(depth, items.length), slots = Math.ceil(items.length / perSlot);
+      items.forEach((it, i) => {
+        const slot = Math.floor(i / perSlot), level = i % perSlot;
+        const a = angle + span * ((slot + 0.5 + (level % 2 ? 0.22 : -0.22) * (slots > 1 || perSlot > 1 ? 1 : 0)) / slots);
+        const rad = first + level * step;
+        const n = it.p
+          ? put(`l:phone:${it.p.value}`, {type:"phone", label:it.p.value, r:9, color:LEAD.phone[1], l:it.p})
+          : it.s
+          ? put("s:" + it.s.ref, {type:"site", label:it.s.site, r:it.s.level === "strong" ? 9 : 7, color:COLORS[it.s.level], s:it.s})
+          : put(`b:${t.user}:${it.b.source}`, {type:"breach", label:it.b.source, r:it.b.source === "Phone number leaked" ? 10 : 6, color:it.b.source === "Phone number leaked" ? "#f58fb8" : "#ee7d72", b:it.b});
+        n.tx = cx + rad * Math.cos(a); n.ty = rad * Math.sin(a);
+        if (!old.has(n.id)) { n.x = cat.x; n.y = cat.y; }
+        if (it.s) angles.set(it.s.ref, a);
+        if (it.p) shown.set(it.p, n);
+        edges.push([cat, n, 0.8]);
+      });
+      angle += span;
+    });
+    const placed = mine.map(l => {
+      const own = l.from.filter(r => angles.has(r)).map(r => angles.get(r));
+      return {l, a:Math.atan2(own.reduce((s, a) => s + Math.sin(a), 0), own.reduce((s, a) => s + Math.cos(a), 0))};
+    }).sort((a, b) => a.a - b.a);
+    const gap = Math.min(52 / outer, 2 * Math.PI / Math.max(1, placed.length));
+    placed.forEach((p, i) => { if (i && p.a < placed[i - 1].a + gap) p.a = placed[i - 1].a + gap; });
+    const over = placed.length ? placed.at(-1).a - placed[0].a + gap - 2 * Math.PI : 0;
+    placed.forEach((p, i) => {
+      if (over > 0) p.a = placed[0].a + i * 2 * Math.PI / placed.length;
+      const n = put(`l:${p.l.kind}:${p.l.value.toLowerCase()}`, {type:"lead", label:p.l.kind === "avatar" ? "Same picture" : p.l.value.replace(/^https?:\/\/(www\.)?/, ""), r:p.l.from.length > 1 ? 9 : 6, color:LEAD[p.l.kind][1], l:p.l, tx:cx + outer * Math.cos(p.a), ty:outer * Math.sin(p.a)});
+      shown.set(p.l, n);
+    });
+    Object.assign(rings.at(-1), {cx, outer, own:[...nodes.values()].slice(before)});
+  }
+  // several webs go in rows that suit the shape of the screen
+  const across = Math.ceil(Math.sqrt(rings.length * Math.max(0.5, cv.clientWidth / Math.max(1, cv.clientHeight))));
+  for (let i = 0, top = 0; rings.length > 1 && i < rings.length; i += across) {
+    const row = rings.slice(i, i + across), tall = Math.max(...row.map(w => w.outer));
+    let left = 0;
+    for (const w of row) {
+      const dx = left + w.outer - w.cx, dy = top + tall;
+      for (const n of w.own) { n.tx += dx; n.ty += dy; if (!old.has(n.id)) { n.x += dx; n.y += dy; } }
+      left += 2 * w.outer + 160;
+    }
+    top += 2 * tall + 160;
+  }
+  for (const [l, n] of shown) for (const ref of l.from) {
+    const s = nodes.get("s:" + ref);
+    if (s) edges.push([s, n, l.from.length > 1 ? 1.6 : 0.7, l.from.length > 1 ? "#7cc4f5" : null]);
+  }
+  // the trail: from the lead that was followed to the web it opened
+  for (const t of scan.targets) {
+    const hub = nodes.get("u:" + t.user);
+    for (const kind of ["username", "email", "phone"]) {
+      const n = nodes.get(`l:${kind}:${t.user.toLowerCase()}`);
+      if (n) edges.push([n, hub, 2.4, "#f0b64a"]);
+    }
+    if (t.via && !["username", "email", "phone"].some(k => nodes.has(`l:${k}:${t.user.toLowerCase()}`)))
+      for (const ref of t.via.from) edges.push([nodes.get("s:" + ref) || nodes.get("u:" + ref.split("|")[0]) || hub, hub, 2.4, "#f0b64a"]);
+  }
+  if (autoFit) fit();
+  draw();
+}
+const source = refs => refs.map(r => { const [u, s] = r.split("|"); return `${s} (${u})`; }).join(", ");
+function fit() {
+  if (!nodes.size) return;
+  let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+  for (const n of nodes.values()) { a = Math.min(a, n.tx); b = Math.min(b, n.ty); c = Math.max(c, n.tx); d = Math.max(d, n.ty); }
+  for (const {hub, outer} of rings) { a = Math.min(a, hub.tx - outer); b = Math.min(b, hub.ty - outer); c = Math.max(c, hub.tx + outer); d = Math.max(d, hub.ty + outer); }
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cam.z = Math.max(0.06, Math.min(1.3, W / (c - a + 200), H / (d - b + 90)));
+  cam.x = (a + c) / 2; cam.y = (b + d) / 2;
+}
+
+/* ---------- drawing ---------- */
+const cv = $("web"), g = cv.getContext("2d");
+let queued = false;
+function draw() { if (!queued) { queued = true; requestAnimationFrame(paint); } }
+function matches(n) {
+  const q = $("search").value.trim().toLowerCase();
+  return !q || n.label.toLowerCase().includes(q);
+}
+function paint() {
+  queued = false;
+  const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  let moving = false;
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  for (const n of nodes.values()) {
+    const dx = n.tx - n.x, dy = n.ty - n.y;
+    if (still || Math.abs(dx) + Math.abs(dy) < 0.5) { n.x = n.tx; n.y = n.ty; }
+    else { n.x += dx * 0.16; n.y += dy * 0.16; moving = true; }
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.setTransform(dpr * cam.z, 0, 0, dpr * cam.z, dpr * (W / 2 - cam.x * cam.z), dpr * (H / 2 - cam.y * cam.z));
+  // the web itself: sagging threads between evenly spaced spokes
+  g.strokeStyle = "#222d38"; g.lineWidth = 1 / cam.z;
+  for (const {hub, radii} of rings) {
+    const N = 16, R = radii.at(-1);
+    g.beginPath();
+    for (let i = 0; i < N; i++) {
+      const a = i / N * 2 * Math.PI, b = (i + 1) / N * 2 * Math.PI, m = (a + b) / 2;
+      g.moveTo(hub.x, hub.y); g.lineTo(hub.x + R * Math.cos(a), hub.y + R * Math.sin(a));
+      for (const r of radii) {
+        g.moveTo(hub.x + r * Math.cos(a), hub.y + r * Math.sin(a));
+        g.quadraticCurveTo(hub.x + r * 0.9 * Math.cos(m), hub.y + r * 0.9 * Math.sin(m), hub.x + r * Math.cos(b), hub.y + r * Math.sin(b));
+      }
+    }
+    g.stroke();
+  }
+  const focus = hover || nodes.get(selected), near = new Set();
+  if (focus) { near.add(focus); for (const [a, b] of edges) { if (a === focus) near.add(b); if (b === focus) near.add(a); } }
+  for (const [a, b, w, color] of edges) {
+    const lit = focus && (a === focus || b === focus);
+    g.globalAlpha = lit ? 1 : focus ? 0.25 : 0.6;
+    g.strokeStyle = lit ? "#e6ebf0" : color || "#4a5a6b";
+    g.lineWidth = w / Math.sqrt(cam.z);
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+  }
+  g.textAlign = "center"; g.textBaseline = "top"; g.lineJoin = "round";
+  for (const n of nodes.values()) {
+    const lit = near.has(n), size = 1 / Math.max(0.55, Math.min(1, cam.z));
+    g.globalAlpha = !matches(n) ? 0.12 : focus && !lit ? 0.45 : 1;
+    g.fillStyle = n.color;
+    g.beginPath();
+    if (n.type === "lead") { const r = n.r * size; g.moveTo(n.x, n.y - r); g.lineTo(n.x + r, n.y); g.lineTo(n.x, n.y + r); g.lineTo(n.x - r, n.y); g.closePath(); }
+    else g.arc(n.x, n.y, n.r * size, 0, 7);
+    g.fill();
+    if (n.id === selected || (n.s && n.s.mark === "yes")) { g.strokeStyle = "#e6ebf0"; g.lineWidth = 2 * size; g.stroke(); }
+    const big = n.type === "user" || n.type === "category";
+    if (big || lit || cam.z > 0.62 || ($("search").value && matches(n))) {
+      const px = (n.type === "user" ? 17 : big ? 13 : 11.5) / (big || lit ? Math.min(1, cam.z) : Math.max(0.8, Math.min(1, cam.z)));
+      const text = n.label.length > 22 && !lit ? n.label.slice(0, 20) + "…" : n.label.slice(0, 60);
+      g.font = `${big ? 600 : 400} ${px}px "Segoe UI",system-ui,sans-serif`;
+      g.strokeStyle = "#10151b"; g.lineWidth = px / 3.5; g.strokeText(text, n.x, n.y + n.r * size + 3);
+      g.fillStyle = "#e6ebf0"; g.fillText(text, n.x, n.y + n.r * size + 3);
+    }
+  }
+  g.globalAlpha = 1;
+  if (moving) draw();
+}
+
+/* ---------- pointer ---------- */
+const world = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left - r.width / 2) / cam.z + cam.x, (e.clientY - r.top - r.height / 2) / cam.z + cam.y]; };
+function pick(e) {
+  const [x, y] = world(e); let best = null, dist = 16 / cam.z;
+  for (const n of nodes.values()) { const d = Math.hypot(n.x - x, n.y - y) - n.r; if (d < dist) { dist = d; best = n; } }
+  return best;
+}
+let drag = null;
+cv.onpointerdown = e => { drag = {x:e.clientX, y:e.clientY, moved:false}; cv.setPointerCapture(e.pointerId); };
+cv.onpointermove = e => {
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (drag.moved || Math.hypot(dx, dy) > 4) { cam.x -= dx / cam.z; cam.y -= dy / cam.z; drag = {x:e.clientX, y:e.clientY, moved:true}; autoFit = false; draw(); }
+  } else {
+    const n = pick(e);
+    if (n !== hover) { hover = n; cv.style.cursor = n ? "pointer" : "grab"; draw(); }
+  }
+};
+cv.onpointerup = e => { if (drag && !drag.moved) { const n = pick(e); select(n ? n.id : null); } drag = null; };
+cv.onpointercancel = () => drag = null;
+cv.onpointerleave = () => { if (hover) { hover = null; draw(); } };
+cv.addEventListener("wheel", e => {
+  e.preventDefault(); autoFit = false;
+  const [x, y] = world(e), z = Math.max(0.1, Math.min(4, cam.z * Math.exp(-e.deltaY * 0.0014)));
+  cam.x = x - (x - cam.x) * cam.z / z; cam.y = y - (y - cam.y) * cam.z / z; cam.z = z; draw();
+}, {passive:false});
+new ResizeObserver(() => { if (autoFit) fit(); draw(); }).observe(cv);
+
+/* ---------- side panel ---------- */
+function select(id) { selected = id; info(); draw(); }
+function progress() {
+  if (!scan.running) return "";
+  const all = scan.targets.flatMap(t => Object.values(t.tools)).filter(s => !["setup", "missing", "skipped", "later"].includes(s.state));
+  const busy = all.filter(s => s.state === "running" || s.state === "queued").length, more = (scan.queue || []).length;
+  return `${all.length - busy} of ${all.length} searches done${more ? `, ${more} lead${more > 1 ? "s" : ""} still in line` : ""}. You don't have to wait: results are already usable, and Stop keeps everything found so far.`;
+}
+function followed() {
+  if (scan.auto === undefined) return "Close the launcher window and open OSINT Web again to search on from leads.";
+  const via = scan.targets.filter(t => t.via), queue = "";
+  if (via.length || queue) return `Searched on from ${via.length} lead${via.length === 1 ? "" : "s"}. The gold lines show where each came from.${queue}`;
+  if (scan.auto || scan.waiting.length) return "";
+  if (scan.running) return "It opens these profiles to look for leads.";
+  return "No new usernames, emails or numbers were found on these profiles. Marking an account as yours makes it look there again, also on weak matches.";
+}
+const markMine = refs => Promise.all(refs.map(ref => api("mark", {id:scanId, ref, mark:"yes"}))).then(() => load(true)).catch(fail);
+const deeper = (users, everything) => api("deeper", {id:scanId, users, everything}).then(() => load(true)).catch(fail);
+function deeperButton(user, everything, text) {
+  const b = el("button", {textContent:text});
+  b.onclick = () => { b.disabled = true; deeper([user], everything); };
+  return b;
+}
+function passes() {
+  const out = [], webs = scan.targets.filter(t => t.deeper), item = (t, b) => el("div", {style:"margin-top:10px"}, el("div", {textContent:t.user, style:"overflow-wrap:anywhere"}), el("div", {className:"dim", textContent:t.deeper.why[0].toUpperCase() + t.deeper.why.slice(1) + "."}), b ? el("div", {className:"buttons", style:"margin-top:4px"}, b) : "");
+  const good = webs.filter(t => t.deeper.good), dead = webs.filter(t => !t.deeper.good && t.deeper.contact.length);
+  if (good.length) {
+    out.push(el("h2", {textContent:`Worth a deeper look (${good.length})`, style:"margin-top:14px"}), el("div", {className:"dim", textContent:"The quick pass found something here that can lead to an email address or phone number."}));
+    if (good.length > 1) { const all = el("button", {className:"main", textContent:`Search all ${good.length} deeper`}); all.onclick = () => { all.disabled = true; deeper(null, false); }; out.push(el("div", {className:"buttons", style:"margin-top:6px"}, all)); }
+    out.push(...good.slice(0, 40).map(t => item(t, deeperButton(t.user, false, "Search deeper"))));
+  }
+  if (dead.length) out.push(el("details", {style:"margin-top:12px"}, el("summary", {textContent:`Dead ends (${dead.length})`}), ...dead.slice(0, 40).map(t => item(t, deeperButton(t.user, false, "Search deeper anyway")))));
+  return out;
+}
+function removeButton(value, text) {
+  const b = el("button", {textContent:text});
+  b.onclick = () => { b.disabled = true; api("remove", {id:scanId, value}).then(() => { selected = null; return load(true); }).catch(fail); };
+  return b;
+}
+function removed() {
+  const rows = scan.removed || [];
+  return rows.length ? [el("details", {style:"margin-top:12px"}, el("summary", {textContent:`Removed (${rows.length})`}), ...rows.map(v => {
+    const b = el("button", {textContent:"Put back"});
+    b.onclick = () => { b.disabled = true; api("remove", {id:scanId, value:v, back:true}).then(() => load(true)).catch(fail); };
+    return el("div", {style:"margin-top:8px"}, el("div", {textContent:v, style:"overflow-wrap:anywhere"}), el("div", {className:"buttons", style:"margin-top:4px"}, b));
+  }))] : [];
+}
+function further() {
+  const out = [], maybe = scan.targets.flatMap(t => (t.maybe || []).map(m => ({...m, user:t.user})));
+  if (maybe.length) {
+    out.push(el("h2", {textContent:`Could also be you (${maybe.length})`, style:"margin-top:14px"}), el("div", {className:"dim", textContent:"Other spellings of your username, with something that matches an account you marked. Open them to check."}));
+    for (const m of maybe) {
+      const answer = mine => { const b = el("button", {textContent:mine ? "This is mine" : "Not mine"}); b.onclick = () => { b.disabled = true; api("maybe", {id:scanId, user:m.user, name:m.name, mine}).then(() => load(true)).catch(fail); }; return b; };
+      out.push(el("div", {style:"margin-top:10px"}, el("div", {textContent:m.name, style:"overflow-wrap:anywhere"}), ...m.accounts.map(a => el("div", {className:"dim"}, link(a.url, a.site), ": " + a.why.join(", "))), el("div", {className:"buttons", style:"margin-top:4px"}, answer(true), answer(false))));
+    }
+  }
+  if (scan.running) return out;
+  const webs = scan.targets.map(t => t.further).filter(Boolean), sum = k => webs.reduce((a, w) => a + w[k].length, 0);
+  out.push(el("h2", {textContent:"Go even deeper", style:"margin-top:14px"}));
+  if (!webs.length) return [...out, el("div", {className:"dim", textContent:"Click an account that is yours and choose This is mine. Then you can search on from it here."})];
+  const names = webs.flatMap(w => w.names), many = (n, one, more) => `${n} ${n === 1 ? one : more}`, todo = [];
+  if (sum("tools")) todo.push(`run the ${many(sum("tools"), "tool", "tools")} that didn't run yet`);
+  if (sum("again")) todo.push(`open ${many(sum("again"), "page", "pages")} again that couldn't be read`);
+  if (sum("old")) todo.push(`look for older copies of ${many(sum("old"), "page", "pages")}`);
+  if (names.length) todo.push(`try other spellings: ${names.slice(0, 6).join(", ")}${names.length > 6 ? " and more" : ""}`);
+  if (!todo.length) return [...out, el("div", {className:"dim", textContent:"Everything was tried from the accounts you marked. Mark another account as yours to go on."})];
+  const b = el("button", {className:"main", textContent:"Go even deeper"});
+  b.onclick = () => { b.disabled = true; api("further", {id:scanId}).then(() => load(true)).catch(fail); };
+  return [...out, el("div", {className:"dim", textContent:`Uses the ${many(sum("mine"), "account", "accounts")} you marked as yours. It will ${todo.join("; ")}.`}), el("div", {className:"buttons", style:"margin-top:6px"}, b)];
+}
+function waiting() {
+  const out = [...passes(), ...further()], rows = scan.waiting || [];
+  if (scan.capped) {
+    const b = el("button", {className:"main", textContent:"Keep going"});
+    b.onclick = () => api("more", {id:scanId}).then(() => load(true)).catch(fail);
+    out.push(el("p", {textContent:"It paused because it already followed a lot of leads."}), el("div", {className:"buttons"}, b));
+  }
+  const skipped = scan.skipped || [];
+  if (skipped.length) {
+    const more = el("details", {style:"margin-top:12px"}, el("summary", {textContent:`Skipped to save time (${skipped.length})`}));
+    for (const w of skipped.slice(0, 40)) {
+      const b = el("button", {textContent:"Search anyway"});
+      b.onclick = () => { b.disabled = true; start(w.value, scanId); };
+      more.append(el("div", {style:"margin-top:8px"}, el("div", {textContent:w.value}), el("div", {className:"dim", textContent:`From ${source(w.from)}: ${w.skip}`}), el("div", {className:"buttons", style:"margin-top:4px"}, b)));
+    }
+    out.push(more);
+  }
+  if (!rows.length) return out;
+  out.push(el("h2", {textContent:`Waiting for you (${rows.length})`, style:"margin-top:14px"}), el("div", {className:"dim", textContent:"These come from accounts you haven't marked. Choose This is mine if the account is yours, and it builds on from there."}));
+  for (const w of rows.slice(0, 40)) {
+    const b = el("button", {textContent:"This is mine"}), show = el("button", {textContent:"Show"});
+    b.onclick = () => { b.disabled = true; markMine(w.from); };
+    show.onclick = () => select("s:" + w.from[0]);
+    show.disabled = !nodes.has("s:" + w.from[0]);
+    out.push(el("div", {style:"margin-top:10px"}, el("div", {textContent:w.value, style:"overflow-wrap:anywhere"}), el("div", {className:"dim", textContent:"From " + source(w.from)}), el("div", {className:"buttons", style:"margin-top:4px"}, b, show)));
+  }
+  return out;
+}
+function info() {
+  const box = $("info"), n = nodes.get(selected);
+  box.replaceChildren();
+  if (!scan) return box.append(el("h2", {textContent:"How to read it"}), el("div", {className:"dim", textContent:"Click anything on the web to see its details here."}));
+  if (!n || n.type === "category") {
+    const sites = scan.targets.flatMap(t => t.sites), c = l => sites.filter(s => s.level === l && s.mark !== "no").length;
+    return box.append(el("h2", {textContent:scan.running ? "Scanning" : "Results"}),
+      el("div", {textContent:`${c("strong")} strong and ${c("likely")} likely accounts, ${scan.leads.length} leads.`}),
+      el("div", {className:"dim", textContent:"A match means the username, email or number was found there. It could belong to someone else, so open it to check, then mark it as yours or not."+(scan.running ? " Some matches may turn out false once the last checks finish." : "")}),
+      el("p", {textContent:progress()}), el("p", {textContent:followed()}), ...waiting(), ...removed());
+  }
+  box.append(el("h2", {textContent:n.type === "lead" || n.type === "phone" ? LEAD[n.l.kind][0] : n.label}));
+  if (n.type === "user") {
+    if (n.t.via) box.append(el("div", {textContent:"Followed from " + source(n.t.via.from) + "."}), el("p", {className:"dim", textContent:"If that account isn't yours, mark it Not mine and this web disappears."}));
+    const about = n.t.about;
+    if (about) {
+      const dl = el("dl");
+      for (const [k, v] of Object.entries(about.facts)) dl.append(el("dt", {textContent:k}), el("dd", {textContent:v}));
+      box.append(dl);
+      if (about.facts["Original carrier"]) box.append(el("div", {className:"dim", textContent:"The number may have moved to another carrier since."}));
+      if (about.searches.length) box.append(el("p", {textContent:"Search for this number on:"}), el("div", {className:"buttons"}, ...about.searches.map(u => link(u, (u.match(/site:(?:www\.)?([\w-]+)/) || [])[1] || "Google"))));
+    }
+    if (scan.targets.length > 1) box.append(el("div", {className:"buttons", style:"margin:8px 0"}, removeButton(n.t.user, "Remove this web")));
+    const q = encodeURIComponent(`"${n.label}"`);
+    if (n.label.includes("@")) box.append(el("p", {}, "Check this address for data breaches at ", link("https://haveibeenpwned.com/", "Have I Been Pwned"), "."));
+    const d = n.t.deeper;
+    if (d) box.append(el("p", {className:"dim", textContent:d.why[0].toUpperCase() + d.why.slice(1) + "."}));
+    if (d) box.append(el("div", {className:"buttons"}, ...(d.contact.length ? [deeperButton(n.t.user, false, "Search deeper")] : []), ...(d.rest.length ? [deeperButton(n.t.user, true, d.contact.length ? "Run every tool" : "Find more accounts")] : [])));
+    box.append(el("div", {className:"dim", textContent:"Search by hand for mentions the tools can't see:"}),
+      el("div", {className:"buttons"}, link(`https://www.google.com/search?q=${q}`, "Google"), link(`https://www.bing.com/search?q=${q}`, "Bing"), link(`https://duckduckgo.com/?q=${q}`, "DuckDuckGo"), link(`https://github.com/search?type=code&q=${q}`, "GitHub code")));
+  } else if (n.type === "site") {
+    const s = n.s, dl = el("dl");
+    box.append(link(s.url), el("div", {textContent:LEVEL_TEXT[s.level], style:`color:${COLORS[s.level]}`}), el("div", {className:"dim", textContent:"Found by " + s.tools.join(", ")}));
+    for (const [k, v] of Object.entries(s.details)) dl.append(el("dt", {textContent:k.replaceAll("_", " ")}), el("dd", {}, /^https?:\/\/\S+$/.test(v) ? link(v) : v));
+    box.append(dl);
+    const mark = (value, text) => { const b = el("button", {textContent:text}); b.setAttribute("aria-pressed", s.mark === value); b.onclick = () => api("mark", {id:scanId, ref:s.ref, mark:s.mark === value ? null : value}).then(() => load(true)).catch(fail); return b; };
+    box.append(el("div", {className:"buttons"}, mark("yes", "This is mine"), mark("no", "Not mine")));
+  } else if (n.type === "breach") {
+    box.append(el("div", {textContent:n.b.note || "Listed breach for: " + n.b.subjects.join(", ")}));
+    if (n.b.tools.includes("GoSearch") && n.b.subjects.some(s => s.includes("@") && !scan.targets.some(t => t.user === s))) box.append(el("div", {className:"dim", textContent:"The email address is a guess based on the username. Ignore it if it isn't yours."}));
+    if (n.b.exposed.length) box.append(el("div", {className:"dim", textContent:"Data types leaked across all these breaches: " + n.b.exposed.join(", ")}));
+    box.append(el("p", {textContent:"If this account is yours, change that password anywhere you reused it and turn on two-step sign-in."}));
+  } else {
+    const {kind, value, from} = n.l;
+    box.append(el("div", {}, /^https?:/.test(value) ? link(value) : value), el("div", {className:"dim", textContent:"Seen on " + from.map(r => r.split("|")[1]).join(", ")}));
+    if (from.length > 1) box.append(el("div", {textContent:"These accounts share this detail, so they may belong to the same person, but common names and places prove little."}));
+    box.append(el("div", {className:"buttons", style:"margin:8px 0"}, removeButton(value, "Remove this lead")));
+    const wait = (scan.waiting || []).find(w => w.value.toLowerCase() === value.toLowerCase());
+    if (wait) { const b = el("button", {className:"main", textContent:"This is mine"}); b.onclick = () => { b.disabled = true; markMine(wait.from); }; box.append(el("p", {textContent:"It stopped here, because you haven't marked the account this came from."}), el("div", {className:"buttons"}, b)); }
+    if (kind === "phone") box.append(el("div", {className:"dim", textContent:"This number is public on the profile above. It may belong to someone else with the same username. If it's yours, remove it there."}));
+    if (kind === "phone" && !wait && !scan.targets.some(t => t.user === value) && /^\+\d+$/.test(value)) { const b = el("button", {className:"main", textContent:"Look up this number"}); b.onclick = () => start("", scanId, "", value); box.append(el("div", {className:"buttons"}, b)); }
+    const known = scan.targets.some(t => t.user.toLowerCase() === value.toLowerCase());
+    if (kind === "name") { const q = encodeURIComponent(`"${value}" "${from[0].split("|")[0]}"`); box.append(el("div", {className:"buttons"}, link(`https://www.google.com/search?q=${q}`, "Search name and username together"))); }
+    if (kind === "email" && !known && !wait) { const b = el("button", {className:"main", textContent:"Search this email too"}); b.onclick = () => start("", scanId, value); box.append(el("div", {className:"dim", textContent:"Only do this if it's your address."}), el("div", {className:"buttons"}, b)); }
+    if (kind === "username" && !known && !wait) { const b = el("button", {className:"main", textContent:"Scan this username too"}); b.onclick = () => start(value, scanId); box.append(el("div", {className:"buttons"}, b)); }
+  }
+}
+function panel() {
+  const sites = scan ? scan.targets.flatMap(t => t.sites) : [];
+  for (const l of Object.keys(COLORS)) $("n-" + l).textContent = sites.filter(s => s.level === l).length || "";
+  $("n-adult").textContent = sites.filter(s => s.category === "Adult").length || "";
+  $("n-breaches").textContent = scan ? scan.targets.reduce((a, t) => a + t.breaches.length, 0) || "" : "";
+  $("n-phones").textContent = scan ? scan.leads.filter(l => l.kind === "phone").length || "" : "";
+  $("empty").hidden = !!scan; $("stop").hidden = !(scan && scan.running);
+  if (!scan) return $("tools").replaceChildren("No scan running.");
+  const rows = [];
+  for (const t of scan.targets) {
+    if (scan.targets.length > 1) rows.push(el("div", {textContent:t.user + (t.via ? ", followed lead" : ""), style:"margin-top:6px;color:var(--text)"}));
+    for (const [name, s] of Object.entries(t.tools)) rows.push(el("div", {className:"row"}, el("span", {textContent:name}), el("span", {className:"s-" + s.state, textContent:STATE_TEXT[s.state] + (s.secs ? `, ${s.secs}s` : "")})));
+    for (const [name, note] of Object.entries(t.notes || {})) rows.push(el("div", {style:"margin-top:4px", textContent:`${name}: ${note}`}));
+    if (Object.values(t.tools).some(s => s.state === "setup")) rows.push(el("div", {style:"margin-top:4px;color:var(--accent)", textContent:"Some tools need a login. Use the Connect buttons at the top, then scan again."}));
+  }
+  if (scan.running && scan.checking.length) rows.push(el("div", {style:"margin-top:8px", textContent:"Testing for false matches: " + scan.checking.join(", ")}));
+  $("tools").replaceChildren(...rows);
+}
+function rowsForExport() {
+  const out = [];
+  for (const t of scan.targets) {
+    for (const s of t.sites) out.push([t.user, "Account", s.site, s.url, s.level, s.tools.join("; "), s.mark === "yes" ? "Mine" : s.mark === "no" ? "Not mine" : ""]);
+    for (const b of t.breaches) out.push([t.user, "Breach", b.source, "", "", b.tools.join("; "), ""]);
+  }
+  for (const l of scan.leads) out.push([[...new Set(l.from.map(r => r.split("|")[0]))].join("; "), LEAD[l.kind][0], l.value, "", "", "Seen on " + l.from.map(r => r.split("|")[1]).join("; "), ""]);
+  return out;
+}
+function list() {
+  if ($("list").hidden) return;
+  const body = el("tbody");
+  const row = (id, ...cells) => { const b = el("button", {textContent:"Details"}); b.onclick = () => select(id); body.append(el("tr", {}, ...cells.map(c => el("td", {}, c)), el("td", {}, b))); };
+  for (const n of nodes.values()) {
+    if (!matches(n)) continue;
+    if (n.s) row(n.id, n.s.category, link(n.s.url, n.s.site), LEVEL_TEXT[n.s.level].split(/[(:]/)[0], n.s.tools.join(", "));
+    if (n.b) row(n.id, "Data breach", n.label, "", n.b.tools.join(", "));
+    if (n.l) row(n.id, LEAD[n.l.kind][0], n.l.value, "", n.l.from.map(r => r.split("|")[1]).join(", "));
+  }
+  $("list").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...["Type", "Lead", "Match", "Found by or on", ""].map(h => el("th", {textContent:h})))), body));
+}
+function refresh() { build(); panel(); info(); list(); paintNumbers(); }
+
+/* ---------- scans ---------- */
+let timer = null;
+async function load(force) {
+  clearTimeout(timer);
+  const id = scanId;
+  if (!id) return;
+  try {
+    const data = await api(`scan/${id}${scan && !force ? "?rev=" + scan.rev : ""}`);
+    if (id !== scanId) return;
+    $("error").textContent = "";
+    if (!data.same) { const was = scan && scan.running; if (!scan || force) { $("auto").checked = !!data.auto; $("optimize").checked = data.optimize !== false; } scan = data; refresh(); if (was && !data.running) history(); }
+  } catch (e) { fail(e); }
+  if (id === scanId && (!scan || scan.running)) timer = setTimeout(load, 1500);
+}
+function open(id) { scanId = id; scan = null; selected = null; autoFit = true; load(true); }
+async function start(username, id, email, phone) {
+  try {
+    const r = await api("start", {username, email, phone, deep:$("deep").checked, auto:$("auto").checked, optimize:$("optimize").checked, id});
+    $("error").textContent = "";
+    if (id) { autoFit = true; await load(true); } else open(r.id);
+    if (phone) { selected = "u:" + phone; if (scan) refresh(); }
+    history();
+  } catch (e) { fail(e); }
+}
+async function history() {
+  try {
+    const rows = await api("scans");
+    $("history").replaceChildren(new Option("Past scans", ""), ...rows.map(r => new Option(`${r.users.join(", ")} (${new Date(r.created * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"})})`, r.id)));
+    if (scanId) $("history").append(new Option("Delete the open scan…", "delete"));
+    $("history").value = scanId || "";
+  } catch (e) { fail(e); }
+}
+$("form").onsubmit = e => {
+  e.preventDefault();
+  const typed = $("user").value.trim(), handle = instaHandle(typed);
+  if (handle) startInstagram([{handle, name:""}], $("email").value);
+  else start(typed, undefined, $("email").value);
+};
+
+/* ---------- Instagram import ---------- */
+function instaHandle(url) {
+  const m = /^(?:https?:\/\/)?(?:www\.|m\.)?instagram\.com\/(?:_u\/)?([A-Za-z0-9_][A-Za-z0-9_.]{0,29})\/?(?:[?#].*)?$/i.exec(String(url).trim());
+  return m && !/^(p|reel|reels|explore|stories|accounts|direct|about|tv)$/i.test(m[1]) ? m[1] : null;
+}
+function readable(text) {  // Instagram's download garbles accents and emoji
+  try { return decodeURIComponent(escape(text)); } catch { return text; }
+}
+/* Finds every {href, value} in the JSON, however deep. Newer files keep the name in the title above it. */
+function instaProfiles(node, title = "", found = new Map()) {
+  if (Array.isArray(node)) for (const n of node) instaProfiles(n, title, found);
+  else if (node && typeof node === "object") {
+    if (typeof node.title === "string" && node.title) title = node.title;
+    const handle = typeof node.href === "string" && instaHandle(node.href);
+    if (handle) {
+      const name = readable(String(node.value || title || "")).trim();
+      const old = found.get(handle.toLowerCase());
+      if (!old || !old.name) found.set(handle.toLowerCase(), {handle, name:name.toLowerCase() === handle.toLowerCase() || instaHandle(name) ? "" : name});
+    }
+    for (const v of Object.values(node)) if (v && typeof v === "object") instaProfiles(v, title, found);
+  }
+  return found;
+}
+async function startInstagram(instagram, email) {
+  try {
+    const r = await api("start", {username:"", email, instagram, deep:$("deep").checked, auto:$("auto").checked, optimize:$("optimize").checked});
+    $("error").textContent = ""; open(r.id); history();
+    return true;
+  } catch (e) { fail(e); return e.message; }
+}
+{
+  const MOST = 999, box = $("import-box"), rows = $("import-rows"), status = $("import-status"), text = $("import-text");
+  let profiles = [], picked = new Set();
+  const say = (t, bad) => { status.textContent = t; status.style.color = bad ? "var(--danger)" : ""; };
+  function paintRows() {
+    const q = $("import-find").value.trim().toLowerCase();
+    const match = profiles.filter(p => !q || (p.handle + " " + p.name).toLowerCase().includes(q));
+    $("import-find").hidden = profiles.length < 9;
+    rows.replaceChildren(...match.slice(0, 200).map(p => {
+      const c = el("input", {type:"checkbox", checked:picked.has(p)});
+      c.onchange = () => { c.checked ? picked.add(p) : picked.delete(p); paintRows(); };
+      c.disabled = !c.checked && picked.size >= MOST;
+      return el("label", {}, c, el("span", {textContent:p.handle}), el("span", {className:"dim", textContent:p.name}));
+    }));
+    $("import-all-row").hidden = profiles.length < 2 || profiles.length > 2000;
+    $("import-all").checked = profiles.length > 0 && picked.size === profiles.length;
+    $("import-all").indeterminate = picked.size > 0 && picked.size < profiles.length;
+    $("import-go").disabled = !picked.size;
+    if (profiles.length === 1) say("Found 1 profile.");
+    else if (profiles.length) say(`Found ${profiles.length} profiles. Tick the ones to start from, ${MOST} at most. Each gets its own web, and emails or numbers on it are only looked up further if you mark it as yours. Webs are only linked if the scan finds something they share.` + (match.length > 200 ? " Showing the first 200, so use the search box." : ""));
+  }
+  function read(texts) {
+    profiles = []; picked = new Set();
+    try {
+      const found = new Map();
+      for (let t of texts) {
+        t = t.replace(/^\ufeff/, "").trim().replace(/,$/, "");
+        let data;
+        try { data = JSON.parse(t); } catch { data = JSON.parse(`[${t}]`); }  // several entries copied out of a list
+        instaProfiles(data, "", found);
+      }
+      profiles = [...found.values()];
+      if (profiles.length === 1) picked.add(profiles[0]);
+      paintRows();
+      if (!profiles.length) say("There are no Instagram profile links in this JSON.", true);
+    } catch { paintRows(); say("This isn't complete JSON. Copy it from the first { to the last }.", true); }
+  }
+  const clear = () => { profiles = []; picked = new Set(); paintRows(); say(""); };
+  text.oninput = () => { $("import-file").value = ""; text.value.trim() ? read([text.value]) : clear(); };
+  $("import-file").onchange = async e => { text.value = ""; const files = [...e.target.files]; files.length ? read(await Promise.all(files.map(f => f.text()))) : clear(); };
+  $("import-find").oninput = paintRows;
+  $("import-all").onchange = e => { picked = new Set(e.target.checked ? profiles.slice(0, MOST) : []); paintRows(); };
+  $("import").onclick = () => box.showModal();
+  $("import-close").onclick = () => box.close();
+  box.onclose = () => { text.value = $("import-file").value = $("import-find").value = ""; clear(); };
+  box.querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    if (!picked.size) return;
+    const result = await startInstagram([...picked], "");
+    result === true ? box.close() : say(result, true);
+  };
+  $("user").addEventListener("paste", e => {  // JSON pasted in the username box belongs here
+    const t = e.clipboardData.getData("text");
+    if (/^\s*[{[]/.test(t)) { e.preventDefault(); box.showModal(); text.value = t; read([t]); }
+  });
+}
+$("auto").onchange = () => { if (scanId && scan && scan.auto !== undefined) api("auto", {id:scanId, auto:$("auto").checked}).then(() => load(true)).catch(fail); };
+$("optimize").onchange = () => { if (scanId && scan && scan.optimize !== undefined) api("optimize", {id:scanId, optimize:$("optimize").checked}).then(() => load(true)).catch(fail); };
+$("stop").onclick = () => api("stop", {id:scanId}).catch(fail);
+$("history").onchange = async e => {
+  const v = e.target.value;
+  if (v === "delete") {
+    if (confirm("Delete this scan? This can't be undone.")) {
+      try { await api("delete", {id:scanId}); scanId = scan = selected = null; clearTimeout(timer); refresh(); draw(); } catch (x) { fail(x); }
+    }
+    history();
+  } else if (v) { open(v); }
+};
+$("view").onclick = () => { const on = $("list").hidden; $("list").hidden = !on; $("view").setAttribute("aria-pressed", on); list(); };
+$("fit").onclick = () => { autoFit = true; fit(); draw(); };
+$("csv").onclick = () => {
+  if (!scan) return;
+  const cell = v => { v = String(v); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return `"${v.replaceAll('"', '""')}"`; };
+  const text = [["Username", "Type", "Lead", "URL", "Match", "Found by or on", "Marked"], ...rowsForExport()].map(r => r.map(cell).join(",")).join("\r\n");
+  const a = el("a", {href:URL.createObjectURL(new Blob(["\ufeff" + text], {type:"text/csv"})), download:"osint-web.csv"});
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("filters").oninput = e => { if (e.target.id === "search") { list(); draw(); } else refresh(); };
+refresh(); history();
+
+/* ---------- account logins ---------- */
+function account(name, title, button, dialog) {
+  const q = r => dialog.querySelector(`[data-r=${r}]`), input = q("code-input"), status = q("status");
+  let now = {state:"idle", connected:false}, poll = null;
+  const asking = () => now.state === "code" || now.state === "password";
+  const note = (text, color) => { status.textContent = text; status.style.color = color ? `var(--${color})` : ""; };
+  const wipe = () => { for (const i of dialog.querySelectorAll("input[type=password]")) i.value = ""; input.value = ""; };
+  function show() {
+    const busy = now.state === "working", choose = now.state === "choose";
+    button.textContent = now.connected ? `${title} connected` : `Connect ${title}`;
+    q("main").hidden = asking() || choose; q("code").hidden = !asking();
+    if (q("choose")) q("choose").hidden = !choose;
+    input.type = now.state === "password" ? "password" : "text";
+    q("code-text").textContent = now.message || "Code";
+    q("go").hidden = choose; q("go").disabled = busy;
+    q("go").textContent = busy ? "Logging in…" : asking() ? "Send" : now.connected ? "Log in again" : "Log in";
+    q("off").hidden = !now.connected || busy || asking() || choose;
+    if (busy) note(`Waiting for ${title}. This can take a minute.`);
+    else if (now.state === "done") note(now.message + " Scan your username again to use it.", "ok");
+    else if (now.state === "failed") note(now.message, "danger");
+    else note(now.connected ? `${title} is connected.` : "", "ok");
+  }
+  async function call(action, body) {
+    clearTimeout(poll);
+    try {
+      const was = now.state + now.message;
+      now = await api(name + (action ? "/" + action : ""), body);
+      show();
+      if (asking() && was !== now.state + now.message) input.focus();
+    } catch (e) { show(); note(e instanceof TypeError ? "Can't reach the launcher. Is its window still open?" : e.message, "danger"); }
+    if (now.state === "working") poll = setTimeout(call, 1000);
+  }
+  button.onclick = () => { dialog.showModal(); call(); };
+  q("close").onclick = () => dialog.close();
+  dialog.onclose = () => { wipe(); if (asking() || ["working", "choose"].includes(now.state)) call("cancel", {}); };
+  q("off").onclick = () => { note("Logging out…"); call("logout", {}); };
+  for (const b of dialog.querySelectorAll("[data-method]")) b.onclick = () => call("code", {code:b.dataset.method});
+  dialog.querySelector("form").onsubmit = e => {
+    e.preventDefault();
+    if (now.state === "working" || now.state === "choose") return;
+    if (asking()) call("code", {code:input.value});
+    else call("login", Object.fromEntries([...dialog.querySelectorAll("[data-f]")].map(i => [i.dataset.f, i.value])));
+    wipe();
+  };
+  call();
+}
+account("instagram", "Instagram", $("insta"), $("insta-login"));
+account("telegram", "Telegram", $("tele"), $("tele-login"));
+
+/* ---------- phone numbers and contacts ---------- */
+/* One row per number, sorted by the account it was found on. "mine" is the user's own tick, or else a source they marked by hand. */
+function numbers() {
+  if (!scan) return [];
+  const marked = new Set(scan.targets.flatMap(t => t.sites).filter(s => s.mark === "yes").map(s => s.ref)), rows = new Map();
+  for (const l of scan.leads.filter(l => l.kind === "phone")) {
+    const tel = l.value.replace(/[^\d+]/g, ""), row = rows.get(tel) || {tel, from:new Set()};
+    l.from.forEach(r => row.from.add(r)); rows.set(tel, row);
+  }
+  const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  return [...rows.values()].map(n => {
+    const from = [...n.from].map(r => r.toLowerCase()).sort(order), own = (scan.numbers || {})[n.tel];
+    return {tel:n.tel, first:from[0] || "", where:from.map(r => { const [user, site] = r.split("|"); return `${site} (${user})`; }), mine:own ? own === "yes" : [...n.from].some(r => marked.has(r))};
+  }).sort((a, b) => order(a.first, b.first) || order(a.tel, b.tel));
+}
+function vcards(rows) {
+  const safe = v => v.replace(/[\\;,]/g, "\\$&").replace(/[\r\n]+/g, " "), width = Math.max(2, String(rows.length).length);
+  return rows.map((n, i) => {
+    const name = `Entry #${String(i + 1).padStart(width, "0")}`, more = n.where.length - 3;
+    return ["BEGIN:VCARD", "VERSION:3.0", `N:${name};;;;`, `FN:${name}`, `TEL;TYPE=CELL:${n.tel}`, `NOTE:${safe("Found on " + n.where.slice(0, 3).join(", ") + (more > 0 ? ` and ${more} more` : ""))}`, "END:VCARD", ""].join("\r\n");
+  }).join("");
+}
+function paintNumbers() {
+  const all = numbers(), mine = all.filter(n => n.mine), old = scan && !scan.numbers;
+  $("numbers").textContent = all.length ? `Phone numbers (${all.length})` : "Phone numbers";
+  $("contacts").disabled = !mine.length;
+  $("contacts").title = mine.length ? `Saves ${mine.length} of your numbers as a contacts file for your phone.` : "Tick your own numbers under Phone numbers first.";
+  if (!$("numbers-dialog").open) return;
+  const focus = document.activeElement?.dataset?.tel;
+  $("numbers-rows").replaceChildren(...all.map(n => {
+    const c = el("input", {type:"checkbox", checked:n.mine, disabled:old});
+    c.dataset.tel = n.tel;
+    c.onchange = () => api("mark", {id:scanId, ref:"number|" + n.tel, mark:c.checked ? "yes" : "no"}).then(() => load(true)).catch(e => { c.checked = !c.checked; $("numbers-status").textContent = e.message; });
+    return el("label", {style:"display:flex;gap:10px;align-items:center"}, c, el("span", {style:"min-width:0;overflow-wrap:anywhere"}, el("div", {textContent:n.tel}), el("div", {className:"dim", textContent:n.where.join(", ")})));
+  }));
+  if (focus) [...$("numbers-rows").querySelectorAll("input")].find(c => c.dataset.tel === focus)?.focus();
+  $("numbers-status").textContent = !scan ? "Open a scan first." : !all.length ? "No phone numbers were found in this scan." : old ? "Restart the launcher once to change the ticks." : `${mine.length} of ${all.length} ticked.`;
+}
+$("numbers").onclick = () => { $("numbers-dialog").showModal(); paintNumbers(); };
+$("contacts").onclick = () => {
+  const rows = numbers().filter(n => n.mine);
+  if (!rows.length) return;
+  const a = el("a", {href:URL.createObjectURL(new Blob([vcards(rows)], {type:"text/vcard"})), download:"osint-web-contacts.vcf"});
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+/* ---------- limits ---------- */
+{
+  const box = $("limits-dialog"), rows = $("limits-rows"), status = $("limits-status");
+  const say = (t, bad) => { status.textContent = t; status.style.color = bad ? "var(--danger)" : ""; };
+  const paint = limits => rows.replaceChildren(...limits.map(l => {
+    const i = el("input", {type:"number", min:l.min, max:l.max, step:1, required:true, value:l.value, name:l.name, style:"width:80px;flex:none;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px"});
+    i.dataset.default = l.default;
+    return el("label", {style:"display:flex;justify-content:space-between;align-items:center;gap:12px"}, el("span", {}, l.text + " ", el("span", {className:"dim", textContent:`(${l.min} to ${l.max})`})), i);
+  }));
+  const ready = on => { $("limits-save").disabled = $("limits-default").disabled = !on; };
+  $("limits").onclick = async () => {
+    rows.replaceChildren(); say(""); ready(false); box.showModal();
+    try { paint((await api("limits")).limits); ready(true); }
+    catch (e) { say(e.message === "Not found" ? "Restart the launcher once to use this." : e.message, true); }
+  };
+  $("limits-default").onclick = () => { for (const i of rows.querySelectorAll("input")) i.value = i.dataset.default; say("Click Save to use the defaults."); };
+  $("limits-close").onclick = () => box.close();
+  box.querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    try {
+      paint((await api("limits", {limits:Object.fromEntries([...rows.querySelectorAll("input")].map(i => [i.name, Number(i.value)]))})).limits);
+      say("Saved.");
+    } catch (x) { say(x.message, true); }
+  };
+}
+
+/* ---------- Buster API key ---------- */
+const busterDialog = $("buster-dialog"), busterInput = $("buster-hunter-key");
+const busterStatus = $("buster-status"), busterSave = busterDialog.querySelector(".main");
+const busterClear = $("buster-clear"), wipeBusterKey = () => { busterInput.value = ""; };
+
+async function refreshBusterStatus() {
+  try {
+    const data = await api("buster");
+    $("buster-keys").textContent = data.configured ? "Buster keys set" : "Buster keys";
+    busterStatus.textContent = data.configured
+      ? "Buster's API key is configured. Saved values cannot be viewed here."
+      : "No Buster API key is configured.";
+  } catch (e) {
+    busterStatus.textContent = e.message;
+    fail(e);
+  }
+}
+
+$("buster-keys").onclick = () => {
+  wipeBusterKey();
+  busterDialog.showModal();
+  refreshBusterStatus();
+};
+$("buster-close").onclick = () => busterDialog.close();
+busterDialog.addEventListener("close", wipeBusterKey);
+busterDialog.querySelector("form").onsubmit = async e => {
+  e.preventDefault();
+  let key = busterInput.value;
+  wipeBusterKey();
+  if (!key.trim()) {
+    busterStatus.textContent = "Enter a Hunter.io API key first.";
+    return;
+  }
+  busterSave.disabled = busterClear.disabled = true;
+  try {
+    await api("buster/save", {keys:{hunter:key}});
+    await refreshBusterStatus();
+  } catch (error) {
+    busterStatus.textContent = error.message;
+    fail(error);
+  } finally {
+    key = "";
+    wipeBusterKey();
+    busterSave.disabled = busterClear.disabled = false;
+  }
+};
+busterClear.onclick = async () => {
+  wipeBusterKey();
+  busterSave.disabled = busterClear.disabled = true;
+  try {
+    await api("buster/clear", {});
+    await refreshBusterStatus();
+  } catch (error) {
+    busterStatus.textContent = error.message;
+    fail(error);
+  } finally {
+    wipeBusterKey();
+    busterSave.disabled = busterClear.disabled = false;
+  }
+};
+refreshBusterStatus();
+
+/* reload when the launcher's page has been updated, unless something is being typed */
+let page = null;
+async function checkPage() {
+  try {
+    const text = await (await fetch("/")).text();
+    if (page !== null && text !== page && !$("user").value && !$("email").value && !document.querySelector("dialog[open]")) {
+      if (scanId) sessionStorage.setItem("open", scanId);
+      return location.reload();
+    }
+    if (page === null) page = text;
+  } catch { /* the launcher is closed */ }
+}
+if (sessionStorage.getItem("open")) { open(sessionStorage.getItem("open")); sessionStorage.removeItem("open"); history(); }
+checkPage(); setInterval(checkPage, 15000);
+addEventListener("focus", checkPage);
+</script>
+</body>
+</html>

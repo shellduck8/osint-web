@@ -1,0 +1,51 @@
+# Keys, logins and tokens
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.session
+*.session-journal
+*api-keys*.y*ml
+*api_keys*.y*ml
+*session*.json
+credentials*.json
+secrets*
+details.py
+settings.json
+manifest.json
+manifest.local.json
+
+# Scan results and exports about real people
+scans/
+control.json
+osint-web*.csv
+*.vcf
+instagram-*/
+followers*.json
+following*.json
+
+# Private notes and chat logs
+chat-history*
+
+# Tool environments and downloaded sources
+venv/
+.venv/
+venvs/
+src/
+cache/
+
+# Somebody else's repository, linked in the README
+awesome-osint-arsenal/
+
+# Leftovers
+__pycache__/
+*.py[cod]
+*.bak
+*.tmp
+*.log
+.claude/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
