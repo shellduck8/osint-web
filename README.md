@@ -13,6 +13,7 @@ It runs on your own PC. The page is only reachable from that PC, at `http://loca
 - Starts with a quick pass and lets you decide where to search deeper.
 - Names the data breaches you are listed in and which kinds of data leaked, not the leaked data itself.
 - Exports the results as CSV, and your own numbers as a contacts file.
+- Runs tools again that failed, got no answer or ran out of time.
 
 ## What you need
 
@@ -54,6 +55,51 @@ Set `OSINT_WEB_PORT` to use another port.
 
 Osintgram and Telerecon need a login. Use the connect buttons on the page or `Connect accounts.cmd`, and use a spare account: Instagram and Telegram can lock accounts that tools log in with.
 
+## Buttons
+
+| Button | What it does |
+|---|---|
+| **Search deeper** | Runs the tools that the quick pass kept back, for the names you choose. |
+| **Go even deeper** | Searches on from the accounts you marked **This is mine**: other spellings of your username, older copies of your pages and pages that couldn't be read before. |
+| **Retry failed** | Runs every tool again that says "Failed" or "No answer". |
+| **Continue** | Runs every tool again that reached its time limit or was cut off. The tool starts over, and gets twice as long if it ran out of time. |
+| **Remove this web**, **Remove this lead** | Takes it off the graph. You can put it back under **Removed**. |
+| **Phone numbers** | Lists the numbers in the open scan. Tick the ones that are yours. |
+| **Export contacts** | Saves the ticked numbers as a `.vcf` file for your phone. |
+| **Limits** | Sets how much runs at once, how many pages are opened and how long tools may take. More big tools at once can make a scan slower and miss results. |
+| **Buster keys** | Saves or clears a Hunter.io API key for Buster. A saved key can't be viewed on the page. |
+
+**Retry failed** and **Continue** are in the Tools section, and only show when there is something to run and no scan is running.
+
+## Add your own tools
+
+Extra tools for usernames and email addresses can be added without changing the code. Copy `launcher/manifest.example.json`, fill in your tools, and start the server with the path to your copy:
+
+```bash
+TOOLS_MANIFEST=~/osint-launcher/tools.json python3 server.py
+```
+
+`OSINT Web.cmd` doesn't set `TOOLS_MANIFEST`, so start the server this way to use your list.
+
+| Field | Meaning |
+|---|---|
+| `kind` | `username`, `email` or `both` |
+| `argv_template` | The program, its arguments, and `"{target}"` once, right after an option such as `--email` |
+| `timeout_s` | Whole seconds the tool may take. The time limit under **Limits** also applies. |
+| `cwd` | Working folder, relative to `~/osint-launcher/src` |
+| `interpreter` | Optional: the Python or other program that runs it |
+| `flags` | `json`: include this, so the launcher reads the results. `contact`: can show contact details, so it gets priority. `quick`: also runs in the quick pass. |
+
+A tool can print a web address per line, or one JSON object per line with `site`, `breach`, `note` or `facts`. Other text is shown as a note. If the list has a mistake, none of its tools are loaded and the server window says why.
+
+`launcher/setup_adapters.sh` prepares the two example tools from `manifest.example.json`. It downloads uv if needed, clones the two repositories you name, and makes an environment for each. You still install their dependencies yourself:
+
+```bash
+bash setup_adapters.sh <email_tool_repo_url> <dual_tool_repo_url>
+```
+
+Only add tools you trust. They run with your own user rights, without a sandbox.
+
 ## Where your data is kept
 
 Scans, logins, API keys and settings are kept in `~/osint-launcher/` in Ubuntu, outside this repository. Never commit that folder. The `.gitignore` also blocks common key, login and export files in case one ends up here.
@@ -63,3 +109,9 @@ The tools contact the sites they check, so those sites can see your IP address a
 ## Use it responsibly
 
 Only look up yourself, or people who have agreed to it. Collecting contact details about other people without a good reason can break privacy laws such as the GDPR, and the terms of the sites involved. A match is not proof: many people share a username.
+
+## License
+
+OSINT Web is free software under the [GNU General Public License v3.0](LICENSE). It comes without any warranty.
+
+The tools it runs are separate projects with their own licenses.
