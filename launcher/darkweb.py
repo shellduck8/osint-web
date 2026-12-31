@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 SOCKS_PORT = 9152  # not Tor's usual 9050 or 9150, so it never uses a Tor it didn't start
 CHECK_EVERY = 3  # seconds between VPN checks, which take about a second and a half themselves
 KINDS = ("mentions", "breaches", "pastes", "stealer", "forums")
-TARGETS_MOST, HITS_MOST = 10, 500
+TARGETS_MOST, HITS_MOST = 1000, 5000
 
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 # The adapters Windows would use for both halves of the internet: many VPNs add a route for each half.

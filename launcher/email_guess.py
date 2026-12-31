@@ -15,7 +15,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-NAMES_MOST, USERS_MOST, YEARS_MOST, DOMAINS_MOST, FORMATS_MOST = 10, 40, 3, 5, 10
+NAMES_MOST, USERS_MOST, YEARS_MOST, DOMAINS_MOST, FORMATS_MOST = 200, 400, 300, 500, 1000
 USER = re.compile(r"[a-z0-9_][a-z0-9._-]{0,39}")
 DOMAIN = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}")
 FORMAT = re.compile(r"(?:first!!|last!!|f!!|l!!|[a-z0-9._-])+")
@@ -176,7 +176,7 @@ def guess(python, script, data):
 
 # ---------------------------------------------------------------- checking
 
-CHECKS_MOST, BATCH = 200, 10
+CHECKS_MOST, BATCH = 2000, 10
 LEAKCHECK = Path(__file__).resolve().parent / "leakcheck_run.py"
 
 

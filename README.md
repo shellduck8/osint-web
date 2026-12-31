@@ -23,6 +23,8 @@ It runs on your own PC. The page is only reachable from that PC, at `http://loca
 - Python 3 in Ubuntu (the server only uses the standard library)
 - The tools you want to use, installed separately. A tool that is missing shows up as "Not installed" and is skipped.
 
+Run the commands below from the folder of this repository. The package versions are in `requirements/`, and Dependabot suggests newer ones once a month.
+
 ## Tools
 
 The tools are not part of this repository. The launcher looks for them in two places inside Ubuntu:
@@ -37,7 +39,7 @@ The tools are not part of this repository. The launcher looks for them in two pl
 ```bash
 git clone https://github.com/WhiteHatInspector/emailGuesser ~/osint-launcher/src/emailguesser
 uv venv --python 3.12 ~/osint-launcher/venvs/emailguesser
-uv pip install --python ~/osint-launcher/venvs/emailguesser/bin/python requests beautifulsoup4
+uv pip install --python ~/osint-launcher/venvs/emailguesser/bin/python -r requirements/emailguesser.txt
 ```
 
 Only its guesses are used. The Skype and Have I Been Pwned pages it checks them on no longer work for scripts, so it runs without network. LeakCheck and Socialscan check the guesses instead. An address counts as in use when it is in a data breach or registered on a site. That doesn't make it yours, so its web starts unmarked, also with **Assume all are mine** on.
@@ -49,7 +51,7 @@ sudo apt install -y tor && sudo systemctl disable --now tor
 git clone https://github.com/egnake/LeakRecon ~/osint-launcher/src/leakrecon
 git -C ~/osint-launcher/src/leakrecon checkout 3017db4
 uv venv --python 3.12 ~/osint-launcher/venvs/leakrecon
-uv pip install --python ~/osint-launcher/venvs/leakrecon/bin/python aiohttp aiohttp_socks beautifulsoup4 lxml rich pydantic pydantic-settings
+uv pip install --python ~/osint-launcher/venvs/leakrecon/bin/python -r requirements/leakrecon.txt
 ```
 
 Blackbird, Mr.Holmes, Osintgram and Telerecon also need their source in `~/osint-launcher/src/`. Keybase and LeakCheck lookups are built in.
@@ -58,7 +60,7 @@ Each tool has its own environment, so their dependencies don't clash. With [uv](
 
 ```bash
 uv venv --python 3.12 ~/osint-launcher/venvs/maigret
-uv pip install --python ~/osint-launcher/venvs/maigret/bin/python maigret
+uv pip install --python ~/osint-launcher/venvs/maigret/bin/python -r requirements/maigret.txt
 ```
 
 Many of these tools are listed in [awesome-osint-arsenal](https://github.com/rawfilejson/awesome-osint-arsenal).
@@ -86,7 +88,7 @@ Osintgram and Telerecon need a login. Use the connect buttons on the page or `Co
 | **Retry failed** | Runs every tool again that says "Failed" or "No answer". |
 | **Continue** | Runs every tool again that reached its time limit or was cut off. The tool starts over, and gets twice as long if it ran out of time. |
 | **Remove this web**, **Remove this lead** | Takes it off the graph. You can put it back under **Removed**. |
-| **Guess emails** (tab) | Lists addresses you may have made. Pick the full names, usernames and birth years shown by accounts you marked **This is mine**, in the open scan or all scans, or type your own. **Check** looks up to 200 guesses at a time and gives every address that is in use its own web in the open scan. |
+| **Guess emails** (tab) | Lists addresses you may have made. Pick the full names, usernames and birth years shown by accounts you marked **This is mine**, in the open scan or all scans, or type your own. **Check** looks up to 200 guesses at a time and gives every address that is in use its own web in the open scan. Checked addresses leave the list, so the next click takes new ones. The browser remembers them. Untick **Remove checked emails from the list** to see them or check one again. |
 | **Dark web** (tab) | Shows whether your VPN and Tor are on, and searches for what you pick. **Add to web** puts a result, or a number or email in it, into the open scan. |
 | **Phone numbers** | Lists the numbers in the open scan. Tick the ones that are yours. |
 | **Export contacts** | Saves the ticked numbers as a `.vcf` file for your phone. |

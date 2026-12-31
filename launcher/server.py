@@ -869,7 +869,7 @@ class Scan:
             if not self.active:
                 self.stop_flag = False
             self.active += 1
-            self.guessing = row = {"running": True, "total": len(emails), "checked": [], "hits": [], "unsure": 0}
+            self.guessing = row = {"running": True, "total": len(emails), "checked": [], "hits": [], "unsure": 0, "silent": []}
             self.rev += 1
 
         def run():
@@ -877,7 +877,9 @@ class Scan:
                 for email, why, answered in email_guess.check(emails, lambda: self.stop_flag):
                     with self.lock:
                         row["checked"].append(email)
-                        row["unsure"] += not answered
+                        if not answered:
+                            row["unsure"] += 1
+                            row["silent"].append(email)
                         if why and not self.stop_flag:
                             row["hits"].append(email)
                             if email not in self.removed and all(email != t.lower() for t in self.targets):

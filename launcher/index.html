@@ -45,6 +45,9 @@ nav{display:flex;gap:4px}
 #guesses label.field{display:grid;gap:4px}
 #guesses label.field input,#guesses textarea{width:100%}
 .picks{display:flex;flex-wrap:wrap;gap:6px;max-height:190px;overflow:auto}
+.picks .every{font-weight:600}
+#domain-rows{display:grid;gap:12px;max-height:300px;overflow:auto}
+#domain-rows .picks{max-height:none;margin-top:4px}
 .picks button{padding:3px 9px;font-size:13px;max-width:100%;overflow-wrap:anywhere;text-align:left}
 #guess-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px 16px}
 #guess-rows label{overflow-wrap:anywhere}
@@ -118,12 +121,17 @@ summary{cursor:pointer}
         <div><label class="field">Birth years, one per line <textarea data-g="years" rows="4" spellcheck="false" autocomplete="off"></textarea></label><div class="picks" data-p="years"></div></div>
       </div>
       <div class="cols">
-        <label class="field">Domains <input data-g="domains" type="text" value="gmail.com" autocomplete="off" spellcheck="false" maxlength="400"></label>
+        <label class="field">Domains <input data-g="domains" type="text" value="gmail.com" autocomplete="off" spellcheck="false" maxlength="10000"></label>
         <label class="field">Extra formats (optional) <input data-g="formats" type="text" placeholder="f!!.last!!99, first!!-last!!" autocomplete="off" spellcheck="false" maxlength="600"><span class="dim">first!! and last!! are your names, f!! and l!! their first letters.</span></label>
+      </div>
+      <div style="display:grid;gap:8px">
+        <div class="buttons" style="margin:0;align-items:center"><input id="domain-find" type="search" placeholder="Find a domain" aria-label="Find a domain"><span id="domain-count" class="dim" role="status"></span><button type="button" id="domain-none">Clear domains</button></div>
+        <div id="domain-rows"></div>
       </div>
       <div class="buttons" style="margin:0"><button class="main" id="guess-go">Guess</button><button type="button" id="guess-check" disabled>Check and add the ones in use</button><button type="button" id="guess-scan" disabled>Add ticked without checking</button></div>
       <p id="guess-status" role="status" class="dim"></p>
       <input id="guess-find" type="search" placeholder="Find an address" aria-label="Find an address" hidden>
+      <label id="guess-hide-row" hidden><input id="guess-hide" type="checkbox" checked> <span id="guess-hide-text"></span></label>
       <div id="guess-rows"></div>
     </form>
   </div>
@@ -747,27 +755,84 @@ $("add-email").onclick = async () => {
 
 /* ---------- Guess emails tab ---------- */
 const guessTab = (() => {
-  const MOST = 12, SHOWN = 300, CHECKS = 200, tab = $("guesses"), rows = $("guess-rows"), status = $("guess-status"), find = $("guess-find"), scanIt = $("guess-scan"), all = $("guess-all");
+  const MOST = 2000, SHOWN = 300, CHECKS = 200, tab = $("guesses"), rows = $("guess-rows"), status = $("guess-status"), find = $("guess-find"), scanIt = $("guess-scan"), all = $("guess-all"), hide = $("guess-hide");
   const field = name => tab.querySelector(`[data-g=${name}]`);
   const NONE = {names:"No full names on marked accounts.", usernames:"No marked accounts yet.", years:"No birth dates in their bios."};
   let emails = [], picked = new Set(), checked = new Set(), hits = new Set(), busy = false, seen = null, told = null, clues = {names:[], usernames:[], years:[]};
   const say = (t, bad) => { status.textContent = t; status.style.color = bad ? "var(--danger)" : ""; };
+  /* Remembers what was checked, also after another guess or a reload: {email: 1 when in use, else 0}. */
+  const MEMORY = "checked-guesses", silent = new Set();
+  let memory = {};
+  try { memory = JSON.parse(localStorage.getItem(MEMORY)) || {}; } catch {}
+  for (const [e, hit] of Object.entries(memory)) { checked.add(e); if (hit) hits.add(e); }
+  function remember(g) {
+    const none = new Set(g.silent || []), used = new Set(g.hits);
+    for (const e of g.checked) {
+      if (none.has(e)) { silent.add(e); continue; }  // no answer, so it can be tried again
+      silent.delete(e); checked.add(e);
+      used.has(e) ? hits.add(e) : hits.delete(e);
+      memory[e] = used.has(e) ? 1 : 0;
+    }
+    try { localStorage.setItem(MEMORY, JSON.stringify(memory)); } catch {}
+  }
   const lines = name => field(name).value.split("\n").map(l => l.trim()).filter(Boolean);
   const has = (name, value) => lines(name).some(l => l.toLowerCase() === value.toLowerCase());
   function paintPicks(name) {
     const box = tab.querySelector(`[data-p=${name}]`);
     if (!clues[name].length) return box.replaceChildren(el("span", {className:"dim", textContent:NONE[name]}));
-    box.replaceChildren(...clues[name].map(c => {
+    const every = el("button", {type:"button", className:"every"});
+    const full = () => clues[name].every(c => has(name, c.value));
+    const label = () => { every.textContent = full() ? "Clear all" : `Select all (${clues[name].length})`; };
+    every.onclick = () => {  // keeps what you typed yourself
+      const known = new Set(clues[name].map(c => c.value.toLowerCase())), on = full();
+      const add = on ? [] : clues[name].map(c => c.value).filter(v => !has(name, v));
+      field(name).value = [...(on ? lines(name).filter(l => !known.has(l.toLowerCase())) : lines(name)), ...add].join("\n");
+      for (const b of box.querySelectorAll("[aria-pressed]")) b.setAttribute("aria-pressed", !on);
+      label();
+    };
+    label();
+    box.replaceChildren(every, ...clues[name].map(c => {
       const b = el("button", {type:"button", textContent:c.value, title:"Seen: " + c.from.slice(0, 6).join("; ")});
       b.setAttribute("aria-pressed", has(name, c.value));
       b.onclick = () => {
         const on = has(name, c.value), rest = lines(name).filter(l => l.toLowerCase() !== c.value.toLowerCase());
         field(name).value = (on ? rest : [...rest, c.value]).join("\n");
         b.setAttribute("aria-pressed", !on);
+        label();
       };
       return b;
     }));
   }
+  /* Common mail domains, checked for working mail servers. Type any other one in the Domains box. */
+  const DOMAINS = {
+    "Popular":"gmail.com outlook.com hotmail.com yahoo.com icloud.com live.com msn.com me.com mac.com aol.com googlemail.com ymail.com rocketmail.com protonmail.com proton.me pm.me gmx.com gmx.net mail.com zoho.com fastmail.com tutanota.com tuta.com yandex.com",
+    "Belgium":"telenet.be proximus.be skynet.be belgacom.net hotmail.be outlook.be live.be yahoo.be pandora.be scarlet.be voo.be orange.be mobistar.be edpnet.be brutele.be tvcablenet.be",
+    "Belgian universities and colleges":"ugent.be hogent.be student.hogent.be kuleuven.be student.kuleuven.be vub.be uantwerpen.be student.uantwerpen.be uhasselt.be student.uhasselt.be arteveldehs.be student.arteveldehs.be howest.be student.howest.be odisee.be student.odisee.be vives.be student.vives.be thomasmore.be student.thomasmore.be ap.be student.ap.be kdg.be student.kdg.be ucll.be student.ucll.be pxl.be student.pxl.be ehb.be student.ehb.be luca-arts.be student.luca-arts.be ulb.be uclouvain.be student.uclouvain.be uliege.be student.uliege.be unamur.be student.unamur.be umons.ac.be student.umons.ac.be",
+    "Netherlands":"ziggo.nl kpnmail.nl hotmail.nl live.nl yahoo.nl planet.nl hetnet.nl xs4all.nl home.nl upcmail.nl chello.nl zeelandnet.nl",
+    "France, Germany and UK":"hotmail.fr outlook.fr live.fr yahoo.fr orange.fr wanadoo.fr free.fr laposte.net sfr.fr gmx.de web.de t-online.de freenet.de outlook.de hotmail.de yahoo.de hotmail.co.uk outlook.co.uk live.co.uk yahoo.co.uk"
+  };
+  const domains = () => [...new Set(field("domains").value.toLowerCase().split(/[\s,;]+/).map(d => d.replace(/^@/, "")).filter(Boolean))];
+  function paintDomains() {
+    const now = new Set(domains()), q = $("domain-find").value.trim().toLowerCase();
+    $("domain-count").textContent = `${now.size} chosen`;
+    const groups = Object.entries(DOMAINS).map(([name, text]) => [name, text.split(" ").filter(d => d.includes(q) || name.toLowerCase().includes(q))]).filter(g => g[1].length);
+    $("domain-rows").replaceChildren(...groups.map(([name, list]) => el("div", {}, el("div", {className:"dim", textContent:name}), el("div", {className:"picks"}, ...list.map(d => {
+      const b = el("button", {type:"button", textContent:d});
+      b.setAttribute("aria-pressed", now.has(d));
+      b.onclick = () => {
+        const list = domains(), on = list.includes(d);
+        field("domains").value = (on ? list.filter(x => x !== d) : [...list, d]).join(", ");
+        b.setAttribute("aria-pressed", !on);
+        $("domain-count").textContent = `${domains().length} chosen`;
+      };
+      return b;
+    })))));
+    if (!groups.length) $("domain-rows").replaceChildren(el("span", {className:"dim", textContent:"Not in the list. You can type it in the Domains box."}));
+  }
+  field("domains").oninput = $("domain-find").oninput = paintDomains;
+  $("domain-find").onkeydown = e => { if (e.key === "Enter") e.preventDefault(); };
+  $("domain-none").onclick = () => { field("domains").value = ""; paintDomains(); };
+  paintDomains();
   /* Follows the open scan: marking another account adds what it shows. */
   async function sync() {
     progress();
@@ -787,15 +852,16 @@ const guessTab = (() => {
     const g = scan && scan.guessing, key = g && `${scan.id} ${g.checked.length} ${g.total} ${g.running}`;
     if (!g || key === told) return;
     told = key;
-    g.checked.forEach(e => checked.add(e)); g.hits.forEach(e => hits.add(e));
-    const left = emails.filter(e => !checked.has(e)).length;
+    remember(g);
+    const left = unchecked().length;
     say(`${g.running ? "Checking" : "Checked"} ${g.checked.length} of ${g.total}: ${g.hits.length} in use and added to the webs.` +
-      (g.unsure ? ` ${g.unsure} got no answer, so they were left out.` : "") + (!g.running && left ? ` ${left} guesses aren't checked yet.` : ""));
+      (g.unsure ? ` ${g.unsure} got no answer, so they stay in the list.` : "") + (!g.running && left ? ` ${left} guesses aren't checked yet.` : ""));
     paint();
   }
   const checking = () => !!(scan && scan.guessing && scan.guessing.running);
   /* The ticked guesses, or else everything that hasn't been checked. */
-  const toCheck = () => (picked.size ? [...picked] : emails.filter(e => !checked.has(e) && !inScan(e))).slice(0, CHECKS);
+  const unchecked = () => emails.filter(e => !checked.has(e) && !inScan(e));
+  const toCheck = () => (picked.size ? [...picked] : unchecked().sort((a, b) => silent.has(a) - silent.has(b))).slice(0, CHECKS);
   const inScan = e => !!scan && scan.targets.some(t => t.user.toLowerCase() === e);
   function update() {  // keeps the boxes in place, so the keyboard focus isn't lost
     for (const c of rows.querySelectorAll("input")) c.disabled = busy || inScan(c.value) || (!c.checked && picked.size >= MOST);
@@ -807,25 +873,31 @@ const guessTab = (() => {
     all.disabled = !scanId;
   }
   function paint() {
-    const q = find.value.trim().toLowerCase(), match = emails.filter(e => e.includes(q));
+    const q = find.value.trim().toLowerCase(), done = emails.filter(e => checked.has(e)).length;
+    if (hide.checked) for (const e of [...picked]) if (checked.has(e)) picked.delete(e);
+    const match = emails.filter(e => e.includes(q) && !(hide.checked && checked.has(e)));
+    $("guess-hide-row").hidden = !done;
+    $("guess-hide-text").textContent = `Remove checked emails from the list (${done})`;
     find.hidden = emails.length < 9;
     rows.replaceChildren(...match.slice(0, SHOWN).map(e => {
       const c = el("input", {type:"checkbox", value:e, checked:picked.has(e)});
       c.onchange = () => { c.checked ? picked.add(e) : picked.delete(e); update(); };
-      return el("label", {}, c, el("span", {textContent:e + (inScan(e) ? " (in this scan)" : hits.has(e) ? " (in use)" : checked.has(e) ? " (no hit)" : "")}));
-    }), ...(match.length > SHOWN ? [el("span", {className:"dim", textContent:`Showing ${SHOWN} of ${match.length}. Use the search box.`})] : []));
+      return el("label", {}, c, el("span", {textContent:e + (inScan(e) ? " (in this scan)" : hits.has(e) ? " (in use)" : checked.has(e) ? " (no hit)" : silent.has(e) ? " (no answer yet)" : "")}));
+    }), ...(match.length > SHOWN ? [el("span", {className:"dim", textContent:`Showing ${SHOWN} of ${match.length}. Use the search box.`})] : []),
+      ...(emails.length && done === emails.length && hide.checked ? [el("span", {className:"dim", textContent:"All of these guesses are checked."})] : []));
     update();
   }
   for (const name of Object.keys(clues)) field(name).oninput = () => paintPicks(name);
   all.onchange = sync;
-  find.oninput = paint;
+  find.oninput = hide.onchange = paint;
   $("guess-form").onsubmit = async e => {
     e.preventDefault();
     if (busy) return;
-    busy = true; emails = []; picked = new Set(); checked = new Set(); hits = new Set(); find.value = ""; paint(); say("Guessing…");
+    busy = true; emails = []; picked = new Set(); find.value = ""; paint(); say("Guessing…");
     try {
       emails = (await api("guess", Object.fromEntries([...tab.querySelectorAll("[data-g]")].map(f => [f.dataset.g, f.value])))).emails;
-      say(`${emails.length} guesses. Checking takes about a second and a half each, ${CHECKS} at a time. Tick some to check only those.`);
+      const left = unchecked().length;
+      say(`${emails.length} guesses${left < emails.length ? `, ${left} still to check` : ""}. Checking takes about a second and a half each, ${CHECKS} at a time. Tick some to check only those.`);
     } catch (x) { say(x.message, true); }
     busy = false; paint();
   };
@@ -859,7 +931,7 @@ const guessTab = (() => {
 
 /* ---------- Dark web tab ---------- */
 const darkTab = (() => {
-  const MOST = 10, tab = $("dark"), all = $("dark-all"), picked = new Map();
+  const MOST = 1000, tab = $("dark"), all = $("dark-all"), picked = new Map();
   const NONE = {emails:"No emails that are yours yet.", phones:"No numbers ticked as yours.", usernames:"No marked accounts yet.", names:"No full names on marked accounts."};
   let state = null, seen = null, shown = "", busy = false, said = "", timer = null;
   const word = (cls, text, title = "") => el("span", {className:cls, textContent:text, title});
