@@ -70,6 +70,13 @@ def real_link(href, base):
     return link if urlparse(link).scheme in ("http", "https") else ""
 
 
+def is_results(html, source):
+    """Whether this is a page of results, also an empty one. Ahmia sends its homepage when it refuses a search."""
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "lxml")
+    return bool(soup.select_one(source["result_selector"])) or "search results for" in soup.get_text(" ").lower()
+
+
 def read(html, source, kind, target):
     """The results on a page that really contain the target, and how many results there were."""
     from bs4 import BeautifulSoup
@@ -108,7 +115,7 @@ def sources():
     """Ahmia's onion site, with its normal site as a spare. The others in LeakRecon are gone or refuse programs."""
     from modules.darkweb_scraper import SEARCH_ENGINES
     by_name = {source["name"]: source for source in SEARCH_ENGINES}
-    return [[by_name["Ahmia"], by_name["Ahmia (Web)"]]]
+    return [by_name["Ahmia"], by_name["Ahmia (Web)"]]
 
 
 class Searcher:
@@ -141,17 +148,20 @@ class Searcher:
         return self.tokens[base]
 
     async def ask(self, options, term):
-        """(source, page) from the first source that answers."""
+        """(source, page) from the first source that answers with a real page of results."""
         for source in options:
-            name = source["name"]
-            if name in self.down:
-                continue
-            extra = await self.token(source) if name.startswith("Ahmia") else ""
-            if extra is not None:
-                html = await self.get(source["base_url"] + source["search_path"].format(query=quote_plus(term)) + extra)
-                if html:
+            base = source["base_url"]
+            for _ in range(2):
+                if source["name"] in self.down:
+                    break
+                extra = await self.token(source)
+                html = extra and await self.get(base + source["search_path"].format(query=quote_plus(term)) + extra)
+                if not html:
+                    self.down.add(source["name"])
+                elif is_results(html, source):
                     return source, html
-            self.down.add(name)
+                else:  # its homepage: the hidden field has changed since
+                    self.tokens.pop(base, None)
         return None, None
 
 
@@ -168,34 +178,41 @@ async def main(job):
             await asyncio.sleep(wait)
         if job is None:
             return 0
-        rows = [(kind, target, search, term) for kind, target in job["targets"] for search in job["kinds"]
-                for term in terms(kind, target, search)]
-        searcher, seen, answered, done = Searcher(tor), {}, 0, 0
-        groups = sources()
-        total = len(rows) * len(groups)
+        # The bare target goes first. When Ahmia knows no page with it, adding words to it can't find one either.
+        plans = [(kind, target, list(dict.fromkeys(
+            [("mentions", term) for term in terms(kind, target, "mentions")] +
+            [(search, term) for search in job["kinds"] if search != "mentions" for term in terms(kind, target, search)])))
+            for kind, target in job["targets"]]
+        searcher, options, seen = Searcher(tor), sources(), set()
+        total, done, asked, answered, results, absent = sum(len(plan[2]) for plan in plans), 0, 0, 0, 0, 0
         emit(progress=[0, total])
-
-        async def through(options):
-            nonlocal answered, done
-            for kind, target, search, term in rows:
+        for kind, target, lookups in plans:
+            for number, (search, term) in enumerate(lookups):
                 source, html = await searcher.ask(options, term)
+                asked, done, count = asked + 1, done + 1, None
                 if source:
-                    answered += 1
-                    for hit in read(html, source, kind, target)[0]:
-                        key = (target.lower(), hit["url"])
-                        if key not in seen:
-                            seen[key] = True
+                    hits, count = read(html, source, kind, target)
+                    answered, results = answered + 1, results + count
+                    for hit in hits:
+                        if (target, hit["url"]) not in seen:
+                            seen.add((target, hit["url"]))
                             emit(hit={"target": target, "kind": kind, "search": search, "source": source["name"], **hit})
-                done += 1
+                if number == 0 and count == 0:
+                    absent += 1
+                    done += len(lookups) - 1
+                    emit(progress=[done, total])
+                    break
                 emit(progress=[done, total])
                 if all(option["name"] in searcher.down for option in options):
-                    emit(note=f"{options[0]['name']} didn't answer, so it was skipped.")
-                    done += len(rows) - rows.index((kind, target, search, term)) - 1
-                    emit(progress=[done, total])
-                    return
+                    emit(note=f"Ahmia stopped answering after {answered} lookups, so the rest wasn't searched.")
+                    return 3
                 await asyncio.sleep(PAUSE)
-
-        await asyncio.gather(*(through(options) for options in groups))
+        emit(note=f"Ahmia answered {answered} of {asked} lookups, with {results} results to check.")
+        if answered < asked:
+            emit(note="The others failed, so search again to be sure.")
+        if absent:
+            emit(note=f"{absent} of your {len(plans)} picks {'is' if absent == 1 else 'are'} on no page that Ahmia knows, "
+                      "so the extra lookups for those were skipped.")
         return 0 if answered else 3
     finally:
         await tor.close()
