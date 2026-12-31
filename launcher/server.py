@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import darkweb
 import email_guess
 import page_links
 
@@ -895,6 +896,30 @@ class Scan:
         threading.Thread(target=run, daemon=True).start()
         return True
 
+    def add_mention(self, web, hit, extra=None):
+        """Draws a dark web hit, and an email address or number in it. Nothing is looked up or opened."""
+        with self.lock:
+            user = next((u for u in self.targets if u.lower() == hit["target"].lower()), None) or \
+                next((u for u in self.targets if u.lower() == web.lower()), None)
+            if user is None:
+                if hit["kind"] == "names":
+                    raise ValueError("Open the scan that this name comes from first.")
+                user = hit["target"]
+                self.targets[user] = {"sites": {}, "breaches": {}, "exposed": {}, "direct": [], "tools": {}, "guessed": True}
+            self.removed = [value for value in self.removed if value != user.lower()]
+            sites = self.targets[user]["sites"]
+            key = next((k for k, site in sites.items() if site.get("dark") and site["url"] == hit["url"]), None)
+            if key is None:
+                name = " ".join(hit["title"].replace("|", " ").split())[:60] or "Dark web page"
+                key = next(k for k in itertools.chain([name], (f"{name} ({n})" for n in itertools.count(2))) if k not in sites)
+                # read and archived: it counts as opened, so that no tool ever visits the page without Tor
+                sites[key] = {"url": hit["url"], "tools": ["LeakRecon"], "hint": None, "dark": True, "read": True, "archived": True,
+                              "details": {"searched for": hit["target"], "text": hit["text"][:600], "source": hit["source"]}}
+            if extra:
+                self.add_direct(user, key, *extra)
+            self.rev += 1
+        self.save()
+
     def add_instagram(self, handle, name):
         """Adds an Instagram profile as its own starting point.
 
@@ -1155,7 +1180,7 @@ class Scan:
         if not exe:
             return
         with self.lock:
-            urls = [(k, s["url"]) for k, s in self.targets[user]["sites"].items()
+            urls = [(k, s["url"]) for k, s in self.targets[user]["sites"].items() if not s.get("dark")
                     if not s["details"] and "asked" not in s and len(self._trusted(k, s)) >= 2][:30]
             for key, _ in urls:
                 self.targets[user]["sites"][key]["asked"] = True
@@ -1228,6 +1253,8 @@ class Scan:
         mark = self.marks.get(ref)
         if mark or not site:
             return mark == "yes"
+        if site.get("dark"):  # a mention, not an account
+            return False
         if self.targets[user].get("guessed"):  # in use, but maybe by someone else, so only what they mark counts
             return False
         return self.auto and self._level(user, key, site) != "unreliable" and not self._imported(user)
@@ -1604,7 +1631,8 @@ class Scan:
                     mark = self.marks.get(ref)
                     sites.append({"ref": ref, "site": key, "url": site["url"], "tools": site["tools"],
                                   "details": site["details"], "level": level, "mark": mark,
-                                  "category": categorise(key, site["hint"])})
+                                  "dark": bool(site.get("dark")),
+                                  "category": "Dark web" if site.get("dark") else categorise(key, site["hint"])})
                     if level != "unreliable" and mark != "no":
                         for kind, value in leads_from(site["details"], user):
                             if kind != "link" or site_key(value, user) != key:
@@ -1844,6 +1872,7 @@ TELEGRAM = AccountLogin("telerecon", "telegram_login.py", TELEGRAM_FILES)
 ACCOUNTS = {"instagram": INSTAGRAM, "telegram": TELEGRAM}
 BUSTER_KEYS = BusterKeys()
 LIMITS = Limits()
+DARK = darkweb.DarkWeb(HOME, venv("leakrecon", "python"))
 LIVE = {}
 LIVE_LOCK = threading.Lock()
 
@@ -1876,6 +1905,13 @@ def list_scans():
     return sorted(rows.values(), key=lambda r: -r["created"])
 
 
+def mention_finds(hit):
+    """Full numbers and other email addresses in the text of a hit."""
+    text = hit["title"] + " . " + hit["text"]
+    rows = [("phone", number) for number in phones_from("text", text)] + [("email", mail.lower()) for mail in EMAIL.findall(text)]
+    return [[kind, value] for kind, value in dict.fromkeys(rows) if value != hit["target"].lower()][:10]
+
+
 def marked_clues(scan_id=None):
     """What the accounts marked This is mine say, in one scan or in all of them."""
     rows = []
@@ -1890,7 +1926,7 @@ def marked_clues(scan_id=None):
         except (OSError, ValueError):
             continue
         rows.append(data)
-    return email_guess.clues(rows)
+    return email_guess.clues(rows, leads_from)
 
 
 # ---------------------------------------------------------------- web server
@@ -1935,6 +1971,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(LIMITS.status())
         if path == "/api/buster":
             return self.send(BUSTER_KEYS.status())
+        if path == "/api/darkweb":
+            row = DARK.status()
+            for hit in row["search"]["hits"]:
+                hit["finds"] = mention_finds(hit)
+            return self.send(row)
         if path == "/api/clues":
             return self.send(marked_clues())
         if path.startswith("/api/clues/"):
@@ -1991,6 +2032,57 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error": "Not found"}, 404)
         self.send(login.status())
 
+    def dark(self, action, data):
+        try:
+            if action == "connect":
+                DARK.connect()
+            elif action == "disconnect":
+                DARK.disconnect()
+            elif action == "stop":
+                DARK.stop()
+            elif action == "search":
+                scan = get_scan(data["id"]) if data.get("id") else None
+                if data.get("id") and not scan:
+                    return self.send({"error": "That scan no longer exists."}, 404)
+                own = marked_clues(scan.id if scan else None)
+                picked = [(str(kind), str(value)) for kind, value in data.get("targets") or []]
+                if not all(kind in ("emails", "usernames", "names", "phones") and
+                           any(row["value"] == value for row in own[kind]) for kind, value in picked):
+                    raise ValueError("You can only search for what is marked as yours.")
+                DARK.start(list(dict.fromkeys(picked)), [str(kind) for kind in data.get("kinds") or []])
+            elif action == "add":
+                return self.add_hit(data)
+            else:
+                return self.send({"error": "Not found"}, 404)
+        except ValueError as error:
+            return self.send({"error": str(error)}, 400)
+        except OSError:
+            return self.send({"error": "Tor or LeakRecon couldn't be started."}, 500)
+        self.send({"ok": True})
+
+    def add_hit(self, data):
+        with DARK.lock:
+            hits, number = DARK.search["hits"], data.get("hit")
+            hit = hits[number] if type(number) is int and 0 <= number < len(hits) else None
+        if not hit or hit["url"] != data.get("url"):  # a new search replaced the results
+            raise ValueError("That result is gone. Search again.")
+        extra = data.get("extra")
+        if extra is not None and extra not in mention_finds(hit):
+            raise ValueError("That isn't in this result.")
+        scan = get_scan(data["id"]) if data.get("id") else Scan()
+        if not scan:
+            return self.send({"error": "That scan no longer exists."}, 404)
+        own = marked_clues()[hit["kind"]]
+        if data.get("id"):
+            own = marked_clues(scan.id)[hit["kind"]] + own
+        web = next((row["web"] for row in own if row["value"].lower() == hit["target"].lower()), "")
+        scan.add_mention(web, hit, extra)
+        with LIVE_LOCK:
+            LIVE.setdefault(scan.id, scan)
+        with DARK.lock:
+            hit["added"] = hit["added"] + [[scan.id, extra[1] if extra else ""]]
+        self.send({"id": scan.id})
+
     def do_POST(self):
         if not self.allowed() or self.headers.get("Content-Type") != "application/json":
             return self.send({"error": "Blocked"}, 403)
@@ -2018,6 +2110,8 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     return self.send({"error": "Could not clear Buster API keys."}, 500)
                 return self.send(BUSTER_KEYS.status())
+            if self.path.startswith("/api/darkweb/"):
+                return self.dark(self.path.rsplit("/", 1)[1], data)
             if self.path == "/api/guess":
                 python = venv("emailguesser", "python")
                 if not EMAIL_GUESSER.is_file() or not installed([python]):
@@ -2163,6 +2257,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        DARK.disconnect()
         for login in ACCOUNTS.values():
             login.cancel()
         for scan in LIVE.values():

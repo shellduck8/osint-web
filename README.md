@@ -13,6 +13,7 @@ It runs on your own PC. The page is only reachable from that PC, at `http://loca
 - Starts with a quick pass and lets you decide where to search deeper.
 - Names the data breaches you are listed in and which kinds of data leaked, not the leaked data itself.
 - Guesses which email addresses you may have made from your names and usernames, so you can check old ones you forgot.
+- Searches dark web indexes for your own emails, numbers, usernames and names, only while your VPN and Tor are both on.
 - Exports the results as CSV, and your own numbers as a contacts file.
 - Runs tools again that failed, got no answer or ran out of time.
 
@@ -40,6 +41,16 @@ uv pip install --python ~/osint-launcher/venvs/emailguesser/bin/python requests 
 ```
 
 Only its guesses are used. The Skype and Have I Been Pwned pages it checks them on no longer work for scripts, so it runs without network. LeakCheck and Socialscan check the guesses instead. An address counts as in use when it is in a data breach or registered on a site. That doesn't make it yours, so its web starts unmarked, also with **Assume all are mine** on.
+
+[LeakRecon](https://github.com/egnake/LeakRecon) is behind the **Dark web** tab. It needs Tor, its source and an environment. The launcher starts its own Tor when you connect, so the one that Ubuntu starts by itself can stay off:
+
+```bash
+sudo apt install -y tor && sudo systemctl disable --now tor
+git clone https://github.com/egnake/LeakRecon ~/osint-launcher/src/leakrecon
+git -C ~/osint-launcher/src/leakrecon checkout 3017db4
+uv venv --python 3.12 ~/osint-launcher/venvs/leakrecon
+uv pip install --python ~/osint-launcher/venvs/leakrecon/bin/python aiohttp aiohttp_socks beautifulsoup4 lxml rich pydantic pydantic-settings
+```
 
 Blackbird, Mr.Holmes, Osintgram and Telerecon also need their source in `~/osint-launcher/src/`. Keybase and LeakCheck lookups are built in.
 
@@ -76,12 +87,23 @@ Osintgram and Telerecon need a login. Use the connect buttons on the page or `Co
 | **Continue** | Runs every tool again that reached its time limit or was cut off. The tool starts over, and gets twice as long if it ran out of time. |
 | **Remove this web**, **Remove this lead** | Takes it off the graph. You can put it back under **Removed**. |
 | **Guess emails** (tab) | Lists addresses you may have made. Pick the full names, usernames and birth years shown by accounts you marked **This is mine**, in the open scan or all scans, or type your own. **Check** looks up to 200 guesses at a time and gives every address that is in use its own web in the open scan. |
+| **Dark web** (tab) | Shows whether your VPN and Tor are on, and searches for what you pick. **Add to web** puts a result, or a number or email in it, into the open scan. |
 | **Phone numbers** | Lists the numbers in the open scan. Tick the ones that are yours. |
 | **Export contacts** | Saves the ticked numbers as a `.vcf` file for your phone. |
 | **Limits** | Sets how much runs at once, how many pages are opened and how long tools may take. More big tools at once can make a scan slower and miss results. |
 | **Buster keys** | Saves or clears a Hunter.io API key for Buster. A saved key can't be viewed on the page. |
 
 **Retry failed** and **Continue** are in the Tools section, and only show when there is something to run and no scan is running.
+
+## Dark web searches
+
+- **VPN and Tor are required.** The launcher itself works without them, but **Connect Tor** and **Search** are refused unless Windows sends its internet traffic through a VPN it knows. If it can't tell, that counts as off.
+- **It stops by itself.** The VPN is checked before every request and every few seconds. When it goes off, the search and Tor are ended within about 5 seconds. Turn on your VPN's own kill switch too, because it reacts faster.
+- **Only this tab uses Tor.** The other tools use your normal connection, also when you look up an email or number that you added from here.
+- **Only what is yours.** You can pick emails you typed in, numbers you ticked, and what is on accounts you marked **This is mine**. Guessed addresses count once you mark an account on them.
+- **It reads search results only,** from Ahmia, a search engine for dark web sites. LeakRecon's other sources are gone or refuse programs. It never opens the pages or files behind them. So full phone numbers are rare, and finding nothing doesn't prove that nothing leaked.
+- **Text that looks like a password, hash, bank or card number is hidden.** This can't recognise every secret.
+- Results you don't add are gone when you search again or close the launcher.
 
 ## Add your own tools
 

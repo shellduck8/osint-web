@@ -36,18 +36,25 @@ a{color:var(--accent);overflow-wrap:anywhere}
 dl{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px}
 dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
 nav{display:flex;gap:4px}
-#guesses{position:absolute;inset:0;z-index:1;overflow:auto;background:var(--bg);padding:20px}
-#guesses form{display:grid;gap:18px;max-width:900px;align-items:start}
-#guesses h2{font-size:18px;margin:0}
-#guesses p{margin:0;max-width:75ch}
-#guesses .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;align-items:start}
-#guesses .cols>div{display:grid;gap:8px;min-width:0}
+#guesses,#dark{position:absolute;inset:0;z-index:1;overflow:auto;background:var(--bg);padding:20px}
+#guesses form,#dark form{display:grid;gap:18px;max-width:900px;align-items:start}
+#guesses h2,#dark h2{font-size:18px;margin:0}
+#guesses p,#dark p{margin:0;max-width:75ch}
+#guesses .cols,#dark .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;align-items:start}
+#guesses .cols>div,#dark .cols>div{display:grid;gap:8px;min-width:0}
 #guesses label.field{display:grid;gap:4px}
 #guesses label.field input,#guesses textarea{width:100%}
 .picks{display:flex;flex-wrap:wrap;gap:6px;max-height:190px;overflow:auto}
 .picks button{padding:3px 9px;font-size:13px;max-width:100%;overflow-wrap:anywhere;text-align:left}
 #guess-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px 16px}
 #guess-rows label{overflow-wrap:anywhere}
+#dark-status{display:flex;gap:12px}
+.on{color:var(--ok)}.off{color:var(--danger)}.busy{color:var(--accent)}
+#dark fieldset{border:0;padding:0;margin:0;min-width:0;display:flex;flex-wrap:wrap;gap:6px 18px}
+#dark legend{padding:0;margin-bottom:6px;font-weight:600}
+#dark-hits{display:grid;gap:12px}
+.hit{border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+code{font:12px/1.5 Consolas,monospace;overflow-wrap:anywhere;user-select:all}
 #empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;pointer-events:none}
 #empty p{max-width:46ch;margin:6px auto;color:var(--dim)}
 #empty strong{font-size:20px;font-weight:600}
@@ -71,7 +78,8 @@ summary{cursor:pointer}
 <body>
 <header>
   <h1>OSINT Web</h1>
-  <nav aria-label="Tabs"><button type="button" id="tab-web" aria-pressed="true">Web</button><button type="button" id="tab-guess" aria-pressed="false">Guess emails</button></nav>
+  <nav aria-label="Tabs"><button type="button" id="tab-web" aria-pressed="true">Web</button><button type="button" id="tab-guess" aria-pressed="false">Guess emails</button><button type="button" id="tab-dark" aria-pressed="false">Dark web</button></nav>
+  <span id="dark-status" role="status"></span>
   <form id="form">
     <input id="user" type="text" placeholder="Your username or Instagram link" aria-label="Username or Instagram profile link" autocomplete="off" spellcheck="false" maxlength="200">
     <input id="email" type="text" inputmode="email" placeholder="Your email (optional)" aria-label="Your email, optional" autocomplete="off" spellcheck="false" maxlength="120">
@@ -117,6 +125,30 @@ summary{cursor:pointer}
       <p id="guess-status" role="status" class="dim"></p>
       <input id="guess-find" type="search" placeholder="Find an address" aria-label="Find an address" hidden>
       <div id="guess-rows"></div>
+    </form>
+  </div>
+  <div id="dark" hidden>
+    <form id="dark-form">
+      <div style="display:grid;gap:6px"><h2>Dark web</h2>
+      <p class="dim">Searches dark web indexes for what is yours, with LeakRecon. It only works while your VPN and Tor are both on, and stops by itself when one goes off. It reads search results, not the leaked files behind them, so an empty result doesn't prove that nothing leaked.</p></div>
+      <div class="buttons" style="margin:0;align-items:center"><button type="button" id="dark-connect">Connect Tor</button><span id="dark-why" role="status"></span></div>
+      <label><input id="dark-all" type="checkbox"> Use marked accounts from all past scans</label>
+      <div class="cols">
+        <div><strong>Emails</strong><div class="picks" data-d="emails"></div></div>
+        <div><strong>Phone numbers</strong><div class="picks" data-d="phones"></div></div>
+        <div><strong>Usernames</strong><div class="picks" data-d="usernames"></div></div>
+        <div><strong>Full names</strong><div class="picks" data-d="names"></div></div>
+      </div>
+      <fieldset><legend>Search for</legend>
+        <label><input type="checkbox" name="kind" value="mentions" checked> Any mention</label>
+        <label><input type="checkbox" name="kind" value="breaches" checked> Breaches and dumps</label>
+        <label><input type="checkbox" name="kind" value="pastes"> Pastes</label>
+        <label><input type="checkbox" name="kind" value="stealer"> Stealer logs</label>
+        <label><input type="checkbox" name="kind" value="forums"> Forums</label>
+      </fieldset>
+      <div class="buttons" style="margin:0"><button class="main" id="dark-go" disabled>Search</button><button type="button" id="dark-stop" hidden>Stop</button></div>
+      <p id="dark-message" role="status" class="dim"></p>
+      <div id="dark-hits"></div>
     </form>
   </div>
   <div id="empty"><strong>See where your username turns up</strong><p>Enter your username for a quick pass that finds your accounts and shows which can lead to an email address or phone number. Then search deeper where it pays off. Add your email to also see which sites it is registered on. Mark the accounts that are yours, and it builds on from them.</p></div>
@@ -585,7 +617,9 @@ function info() {
       el("div", {className:"buttons"}, link(`https://www.google.com/search?q=${q}`, "Google"), link(`https://www.bing.com/search?q=${q}`, "Bing"), link(`https://duckduckgo.com/?q=${q}`, "DuckDuckGo"), link(`https://github.com/search?type=code&q=${q}`, "GitHub code")));
   } else if (n.type === "site") {
     const s = n.s, dl = el("dl");
-    box.append(link(s.url), el("div", {textContent:LEVEL_TEXT[s.level], style:`color:${COLORS[s.level]}`}), el("div", {className:"dim", textContent:"Found by " + s.tools.join(", ")}));
+    if (s.dark) box.append(el("code", {textContent:s.url}), el("p", {className:"dim", textContent:"Mentioned in a dark web search result. It may be about someone else with the same name. Don't open the address in your normal browser."}));
+    else box.append(link(s.url), el("div", {textContent:LEVEL_TEXT[s.level], style:`color:${COLORS[s.level]}`}));
+    box.append(el("div", {className:"dim", textContent:"Found by " + s.tools.join(", ")}));
     for (const [k, v] of Object.entries(s.details)) dl.append(el("dt", {textContent:k.replaceAll("_", " ")}), el("dd", {}, /^https?:\/\/\S+$/.test(v) ? link(v) : v));
     box.append(dl);
     const mark = (value, text) => { const b = el("button", {textContent:text}); b.setAttribute("aria-pressed", s.mark === value); b.onclick = () => api("mark", {id:scanId, ref:s.ref, mark:s.mark === value ? null : value}).then(() => load(true)).catch(fail); return b; };
@@ -602,7 +636,7 @@ function info() {
     box.append(el("div", {className:"buttons", style:"margin:8px 0"}, removeButton(value, "Remove this lead")));
     const wait = (scan.waiting || []).find(w => w.value.toLowerCase() === value.toLowerCase());
     if (wait) { const b = el("button", {className:"main", textContent:"This is mine"}); b.onclick = () => { b.disabled = true; markMine(wait.from); }; box.append(el("p", {textContent:"It stopped here, because you haven't marked the account this came from."}), el("div", {className:"buttons"}, b)); }
-    if (kind === "phone") box.append(el("div", {className:"dim", textContent:"This number is public on the profile above. It may belong to someone else with the same username. If it's yours, remove it there."}));
+    if (kind === "phone") box.append(el("div", {className:"dim", textContent:from.every(r => scan.targets.some(t => t.sites.some(s => s.ref === r && s.dark))) ? "This number was in a dark web search result. It may belong to someone else." : "This number is public on the profile above. It may belong to someone else with the same username. If it's yours, remove it there."}));
     if (kind === "phone" && !wait && !scan.targets.some(t => t.user === value) && /^\+\d+$/.test(value)) { const b = el("button", {className:"main", textContent:"Look up this number"}); b.onclick = () => start("", scanId, "", value); box.append(el("div", {className:"buttons"}, b)); }
     const known = scan.targets.some(t => t.user.toLowerCase() === value.toLowerCase());
     if (kind === "name") { const q = encodeURIComponent(`"${value}" "${from[0].split("|")[0]}"`); box.append(el("div", {className:"buttons"}, link(`https://www.google.com/search?q=${q}`, "Search name and username together"))); }
@@ -652,13 +686,13 @@ function list() {
   const row = (id, ...cells) => { const b = el("button", {textContent:"Details"}); b.onclick = () => select(id); body.append(el("tr", {}, ...cells.map(c => el("td", {}, c)), el("td", {}, b))); };
   for (const n of nodes.values()) {
     if (!matches(n)) continue;
-    if (n.s) row(n.id, n.s.category, link(n.s.url, n.s.site), LEVEL_TEXT[n.s.level].split(/[(:]/)[0], n.s.tools.join(", "));
+    if (n.s) row(n.id, n.s.category, n.s.dark ? n.s.site : link(n.s.url, n.s.site), LEVEL_TEXT[n.s.level].split(/[(:]/)[0], n.s.tools.join(", "));
     if (n.b) row(n.id, "Data breach", n.label, "", n.b.tools.join(", "));
     if (n.l) row(n.id, LEAD[n.l.kind][0], n.l.value, "", n.l.from.map(r => r.split("|")[1]).join(", "));
   }
   $("list").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...["Type", "Lead", "Match", "Found by or on", ""].map(h => el("th", {textContent:h})))), body));
 }
-function refresh() { build(); panel(); info(); list(); paintNumbers(); guessTab.sync(); }
+function refresh() { build(); panel(); info(); list(); paintNumbers(); guessTab.sync(); darkTab.sync(); }
 
 /* ---------- scans ---------- */
 let timer = null;
@@ -746,8 +780,7 @@ const guessTab = (() => {
     try {
       const data = await api(all.checked || !scanId ? "clues" : "clues/" + scanId);
       if (key !== seen) return;
-      clues = data;
-      Object.keys(clues).forEach(paintPicks);
+      for (const name of Object.keys(clues)) { clues[name] = data[name]; paintPicks(name); }
     } catch (e) { seen = null; say(e.message, true); }
   }
   function progress() {
@@ -783,14 +816,6 @@ const guessTab = (() => {
     }), ...(match.length > SHOWN ? [el("span", {className:"dim", textContent:`Showing ${SHOWN} of ${match.length}. Use the search box.`})] : []));
     update();
   }
-  function show(on) {
-    tab.hidden = !on;
-    $("tab-guess").setAttribute("aria-pressed", on); $("tab-web").setAttribute("aria-pressed", !on);
-    if (on) sync();
-  }
-  $("tab-guess").onclick = () => show(true);
-  $("tab-web").onclick = () => show(false);
-  for (const b of [$("view"), $("fit")]) b.addEventListener("click", () => show(false));
   for (const name of Object.keys(clues)) field(name).oninput = () => paintPicks(name);
   all.onchange = sync;
   find.oninput = paint;
@@ -827,10 +852,124 @@ const guessTab = (() => {
     } catch (x) { ok = false; say(x.message, true); }
     if (id) { if (id === was) { autoFit = true; await load(true); } else open(id); history(); }
     busy = false; paint();
-    if (ok) show(false);
+    if (ok) showTab("web");
   };
   return {sync};
 })();
+
+/* ---------- Dark web tab ---------- */
+const darkTab = (() => {
+  const MOST = 10, tab = $("dark"), all = $("dark-all"), picked = new Map();
+  const NONE = {emails:"No emails that are yours yet.", phones:"No numbers ticked as yours.", usernames:"No marked accounts yet.", names:"No full names on marked accounts."};
+  let state = null, seen = null, shown = "", busy = false, said = "", timer = null;
+  const word = (cls, text, title = "") => el("span", {className:cls, textContent:text, title});
+  const ready = () => !!state && state.vpn.on && state.tor.state === "on";
+  async function call(action, body = {}) {
+    busy = true; said = ""; update();
+    try { return await api("darkweb/" + action, body); }
+    catch (e) { said = e.message; return null; }
+    finally { busy = false; await poll(); }
+  }
+  /* What is on, always read from the launcher. When it doesn't answer, everything counts as off. */
+  async function poll() {
+    clearTimeout(timer);
+    try { state = await api("darkweb"); }
+    catch (e) { state = null; if (e.message === "Not found") said = "Close and start the launcher once to use this tab."; }
+    update();
+    const live = state && (state.search.running || state.tor.state === "starting");
+    clearTimeout(timer);
+    timer = setTimeout(poll, live ? 2000 : !tab.hidden || (state && state.tor.state === "on") ? 5000 : 20000);
+  }
+  function update() {
+    const vpn = state && state.vpn, tor = state ? state.tor.state : "off";
+    $("dark-status").replaceChildren(
+      word(vpn && vpn.on ? "on" : "off", "VPN: " + (vpn ? vpn.on ? `on (${vpn.name})` : "off" : "unknown"), vpn ? vpn.why : ""),
+      word(tor === "on" ? "on" : tor === "starting" ? "busy" : "off", "Tor: " + (tor === "on" ? "on" : tor === "starting" ? "starting" : "off"), state ? state.tor.message : ""));
+    const connect = $("dark-connect"), up = tor === "on" || tor === "starting", s = state && state.search;
+    connect.textContent = up ? "Disconnect" : "Connect Tor";
+    connect.disabled = busy || !state || (!up && (!!state.missing || !vpn.on));
+    $("dark-why").textContent = said || (!state ? "Can't reach the launcher." : ready() ? "Ready. Searches go through your VPN and Tor." : state.missing || (vpn.on ? state.tor.message || "Connect Tor to search." : state.tor.message || vpn.why));
+    $("dark-go").disabled = busy || !ready() || s.running || !picked.size;
+    $("dark-stop").hidden = !(s && s.running);
+    all.disabled = !scanId;
+    if (s) {
+      $("dark-message").textContent = [s.running ? `Searching: ${s.done} of ${s.total || "…"} lookups done, ${s.hits.length} found. Tor is slow, so this can take minutes.` : s.message && `${s.message} ${s.hits.length} found.`, ...s.notes].filter(Boolean).join(" ");
+      paintHits(s.hits);
+    }
+  }
+  function paintPicks(name, rows) {
+    const box = tab.querySelector(`[data-d=${name}]`);
+    if (!rows.length) return box.replaceChildren(word("dim", NONE[name]));
+    box.replaceChildren(...rows.map(c => {
+      const key = name + " " + c.value, b = el("button", {type:"button", textContent:c.value, title:"Seen: " + c.from.slice(0, 6).join("; ")});
+      b.setAttribute("aria-pressed", picked.has(key));
+      b.onclick = () => {
+        if (picked.has(key)) picked.delete(key);
+        else if (picked.size < MOST) picked.set(key, [name, c.value]);
+        else { said = `Pick ${MOST} at most.`; return update(); }
+        said = ""; b.setAttribute("aria-pressed", picked.has(key)); update();
+      };
+      return b;
+    }));
+  }
+  async function sync() {
+    if (tab.hidden) return;
+    const mine = scan ? [scan.targets.map(t => t.user), scan.targets.flatMap(t => t.sites.filter(s => s.mark === "yes").map(s => s.ref)), scan.numbers] : [];
+    const key = JSON.stringify([all.checked || !scanId ? "" : scanId, mine]);
+    if (key === seen) return;
+    seen = key;
+    try {
+      const data = await api(all.checked || !scanId ? "clues" : "clues/" + scanId);
+      if (key !== seen || !data.emails) return;
+      for (const [id, [name, value]] of picked) if (!data[name].some(c => c.value === value)) picked.delete(id);
+      Object.keys(NONE).forEach(name => paintPicks(name, data[name]));
+      update();
+    } catch (e) { seen = null; said = e.message; update(); }
+  }
+  function paintHits(hits) {
+    const key = JSON.stringify([scanId, hits.map(h => [h.url, h.target, h.added])]);
+    if (key === shown) return;
+    shown = key;
+    $("dark-hits").replaceChildren(...hits.map(h => {
+      const add = (text, extra) => {
+        const done = h.added.some(([id, value]) => id === scanId && value === (extra ? extra[1] : ""));
+        const b = el("button", {type:"button", textContent:done ? `${text}: added` : text, disabled:done});
+        b.onclick = async () => {
+          b.disabled = true;
+          const was = scanId, r = await call("add", {id:was || undefined, hit:h.id, url:h.url, extra});
+          if (!r) { b.disabled = false; return; }
+          if (r.id === was) await load(true); else { open(r.id); history(); }
+          poll();
+        };
+        return b;
+      };
+      return el("div", {className:"hit"}, el("strong", {textContent:h.title}), el("div", {textContent:h.text}),
+        el("div", {className:"dim", textContent:`Found with ${h.source} for ${h.target}`}), el("code", {textContent:h.url}),
+        el("div", {className:"buttons", style:"margin:4px 0 0"}, add("Add to web"), ...h.finds.map(f => add(`Add ${f[1]}`, f))));
+    }));
+  }
+  $("dark-connect").onclick = () => call(state && ["on", "starting"].includes(state.tor.state) ? "disconnect" : "connect");
+  $("dark-stop").onclick = () => call("stop");
+  $("dark-form").onsubmit = e => {
+    e.preventDefault();
+    if ($("dark-go").disabled) return;
+    const kinds = [...tab.querySelectorAll("[name=kind]:checked")].map(c => c.value);
+    call("search", {id:all.checked || !scanId ? undefined : scanId, targets:[...picked.values()], kinds});
+  };
+  all.onchange = sync;
+  return {sync, poll};
+})();
+
+function showTab(name) {
+  for (const [id, part] of [["web", null], ["guess", $("guesses")], ["dark", $("dark")]]) {
+    if (part) part.hidden = id !== name;
+    $("tab-" + id).setAttribute("aria-pressed", id === name);
+  }
+  if (name === "guess") guessTab.sync();
+  if (name === "dark") { darkTab.sync(); darkTab.poll(); }
+}
+for (const id of ["web", "guess", "dark"]) $("tab-" + id).onclick = () => showTab(id);
+for (const b of [$("view"), $("fit")]) b.addEventListener("click", () => showTab("web"));
 
 /* ---------- Instagram import ---------- */
 function instaHandle(url) {
@@ -940,7 +1079,7 @@ $("csv").onclick = () => {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 $("filters").oninput = e => { if (e.target.id === "search") { list(); draw(); } else refresh(); };
-refresh(); history();
+refresh(); history(); darkTab.poll();
 
 /* ---------- account logins ---------- */
 function account(name, title, button, dialog) {
@@ -1130,7 +1269,7 @@ let page = null;
 async function checkPage() {
   try {
     const text = await (await fetch("/")).text();
-    if (page !== null && text !== page && !$("user").value && !$("email").value && $("guesses").hidden && !document.querySelector("dialog[open]")) {
+    if (page !== null && text !== page && !$("user").value && !$("email").value && $("guesses").hidden && $("dark").hidden && !document.querySelector("dialog[open]")) {
       if (scanId) sessionStorage.setItem("open", scanId);
       return location.reload();
     }

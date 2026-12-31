@@ -43,17 +43,30 @@ def birth_years(key, text):
     return [(year, " ".join(words.split())[:60]) for year, words in hits if 1920 <= int(year) <= time.localtime().tm_year - 5]
 
 
-def clues(scans):
-    """Names, usernames and birth years on accounts marked This is mine, each with where it was seen."""
-    found = {"names": {}, "usernames": {}, "years": {}}
+def clues(scans, leads=lambda details, user: ()):
+    """What is on accounts marked This is mine, each with where it was seen and the web it belongs to.
+
+    Emails and numbers are also the user's when they typed them in or ticked them. leads finds those in details.
+    """
+    found = {"names": {}, "usernames": {}, "years": {}, "emails": {}, "phones": {}}
 
     def add(kind, value, where):
-        row = found[kind].setdefault(value.lower(), {"value": value, "from": []})
+        row = found[kind].setdefault(value.lower(), {"value": value, "from": [], "web": user})
         if where not in row["from"]:
             row["from"].append(where)
 
     for scan in scans:
-        removed = scan.get("removed", [])
+        removed, marks = scan.get("removed", []), scan.get("marks", {})
+        for user, target in scan.get("targets", {}).items():
+            kind = "emails" if "@" in user else "phones" if user.startswith("+") else None
+            if kind and user.lower() not in removed and marks.get("number|" + user) != "no" and \
+                    not target.get("via") and not target.get("guessed"):
+                add(kind, user, "typed in")
+        for ref, mark in marks.items():
+            if mark == "yes" and ref.startswith("number|") and ref[7:].lower() not in removed:
+                user = next((u for u, t in scan.get("targets", {}).items()
+                             if ref[7:] in json.dumps(list(t.get("sites", {}).values()) + t.get("direct", []))), "")
+                add("phones", ref[7:], "ticked as yours")
         for ref, mark in scan.get("marks", {}).items():
             user, _, key = ref.partition("|")
             site = scan.get("targets", {}).get(user, {}).get("sites", {}).get(key)
@@ -61,6 +74,13 @@ def clues(scans):
                 continue
             if USER.fullmatch(user.lower()):
                 add("usernames", user, key)
+            elif "@" in user:
+                add("emails", user, key)
+            shown = list(leads(site.get("details", {}), user)) + [(kind, value) for source, kind, value in
+                                                                  scan["targets"][user].get("direct", []) if source == key]
+            for kind, value in shown:
+                if kind in ("email", "phone") and value.lower() not in removed and marks.get("number|" + value) != "no":
+                    add(kind + "s", value, f"{user} on {key}")
             for name, value in site.get("details", {}).items():
                 name, value = name.lower().replace(" ", "_"), " ".join(str(value).split())
                 if name in NAME_KEYS and len(value) < 60 and split_name(value):
