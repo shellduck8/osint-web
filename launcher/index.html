@@ -65,6 +65,7 @@ summary{cursor:pointer}
     <label title="Off: leads from accounts you haven't marked wait for you. On: every unmarked account counts as yours and the scan keeps building, also into accounts of other people who use the same name."><input id="auto" type="checkbox"> Assume all are mine</label>
     <label title="Works in two passes. A quick pass finds the accounts and sorts out which can lead to an email address or phone number. You then choose where to search deeper, so no time goes to dead ends. Off: every tool runs on everything."><input id="optimize" type="checkbox" checked> Contact details first</label>
     <button class="main">Scan</button>
+    <button type="button" id="add-email" title="Searches the email you typed as part of the scan that is open, instead of starting a new one." hidden>Add email to this scan</button>
     <button type="button" id="stop" hidden>Stop</button>
   </form>
   <span id="error" role="alert"></span>
@@ -581,7 +582,7 @@ function panel() {
   $("n-adult").textContent = sites.filter(s => s.category === "Adult").length || "";
   $("n-breaches").textContent = scan ? scan.targets.reduce((a, t) => a + t.breaches.length, 0) || "" : "";
   $("n-phones").textContent = scan ? scan.leads.filter(l => l.kind === "phone").length || "" : "";
-  $("empty").hidden = !!scan; $("stop").hidden = !(scan && scan.running);
+  $("empty").hidden = !!scan; $("stop").hidden = !(scan && scan.running); $("add-email").hidden = !oneStart();
   if (!scan) return $("tools").replaceChildren("No scan running.");
   const rows = [], again = (action, text, title) => {
     const n = (scan.again || {})[action];
@@ -662,6 +663,18 @@ $("form").onsubmit = e => {
   const typed = $("user").value.trim(), handle = instaHandle(typed);
   if (handle) startInstagram([{handle, name:""}], $("email").value);
   else start(typed, undefined, $("email").value);
+};
+
+/* Your own email can join a scan that began with one username. Scans of several profiles have no single owner. */
+function oneStart() { return !!scan && scan.targets.filter(t => !t.via && !t.user.includes("@") && !t.user.startsWith("+")).length < 2; }
+$("add-email").onclick = async () => {
+  const email = $("email").value.trim(), b = $("add-email"), present = () => scan.targets.some(t => t.user.toLowerCase() === email.toLowerCase());
+  if (!email) { $("email").focus(); return fail(new Error("Type your email first.")); }
+  if (present()) return fail(new Error("That email is already in this scan."));
+  b.disabled = true;
+  await start("", scanId, email);
+  if (scan && present()) $("email").value = "";
+  b.disabled = false;
 };
 
 /* ---------- Instagram import ---------- */
