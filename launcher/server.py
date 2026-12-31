@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import email_guess
 import page_links
 
 PORT = int(os.environ.get("OSINT_WEB_PORT", "8765"))
@@ -107,6 +108,7 @@ PHONE = re.compile(r"\+[1-9]\d{6,14}")
 BLACKBIRD = HOME / "src" / "blackbird"
 TELERECON = HOME / "src" / "telerecon"
 OSINTGRAM = HOME / "src" / "osintgram"
+EMAIL_GUESSER = HOME / "src" / "emailguesser" / "emailGuesser.py"
 INSTAGRAM_SESSION = OSINTGRAM / "config" / "instagrapi_session.json"
 TELEGRAM_FILES = [TELERECON / "session_name.session", TELERECON / "details.py"]
 EXIT_STATES = {0: "done", 3: "noanswer", 4: "setup"}  # used by phone_run.py and account_run.py
@@ -768,6 +770,7 @@ class Scan:
         self.optimize = data.get("optimize", True)  # contact details first, skip dead ends
         self.turn, self.starts = threading.Semaphore(LEADS_AT_ONCE), threading.Semaphore(STARTS_AT_ONCE)
         self.active = 0
+        self.guessing = None  # the last check of guessed email addresses
 
     # sink interface used by the parsers
     def add_site(self, tool, user, key, url, hint):
@@ -856,6 +859,41 @@ class Scan:
             self.active += 1
             self.rev += 1
         threading.Thread(target=self._run_target, args=(user, commands), daemon=True).start()
+
+    def check_guesses(self, emails):
+        """Finds out which guessed addresses are in use, and gives each of those its own web."""
+        with self.lock:
+            if self.guessing and self.guessing["running"]:
+                return False
+            if not self.active:
+                self.stop_flag = False
+            self.active += 1
+            self.guessing = row = {"running": True, "total": len(emails), "checked": [], "hits": [], "unsure": 0}
+            self.rev += 1
+
+        def run():
+            try:
+                for email, why, answered in email_guess.check(emails, lambda: self.stop_flag):
+                    with self.lock:
+                        row["checked"].append(email)
+                        row["unsure"] += not answered
+                        if why and not self.stop_flag:
+                            row["hits"].append(email)
+                            if email not in self.removed and all(email != t.lower() for t in self.targets):
+                                self.add_target(email)
+                                self.targets[email]["guessed"] = True
+                                self.add_note("emailGuesser", email, "This address was guessed. It is " + " and ".join(why) +
+                                              ", but it can belong to someone else.")
+                        self.rev += 1
+            except Exception as error:
+                print(f"guesses: {error!r}", flush=True)
+            finally:
+                with self.lock:
+                    row["running"] = False
+                self._finished()
+
+        threading.Thread(target=run, daemon=True).start()
+        return True
 
     def add_instagram(self, handle, name):
         """Adds an Instagram profile as its own starting point.
@@ -1190,6 +1228,8 @@ class Scan:
         mark = self.marks.get(ref)
         if mark or not site:
             return mark == "yes"
+        if self.targets[user].get("guessed"):  # in use, but maybe by someone else, so only what they mark counts
+            return False
         return self.auto and self._level(user, key, site) != "unreliable" and not self._imported(user)
 
     def _may_follow(self, ref, value):
@@ -1601,7 +1641,7 @@ class Scan:
                     "removed": self.removed, "queue": [u for u, t in self.targets.items() if t.get("queued")],
                     "waiting": [row for row in rows if not row["mine"]],
                     "skipped": [row for row in rows if row["mine"] and row["skip"]],
-                    "running": self.active > 0, "checking": sorted(CONTROL.busy),
+                    "running": self.active > 0, "guessing": self.guessing, "checking": sorted(CONTROL.busy),
                     "targets": targets, "leads": found}
 
     def save(self):
@@ -1829,8 +1869,28 @@ def list_scans():
         except (OSError, ValueError, KeyError):
             continue
     for scan in list(LIVE.values()):
+        if not scan.targets:  # started for guesses, and none are in use so far
+            rows.pop(scan.id, None)
+            continue
         rows[scan.id] = {"id": scan.id, "created": scan.created, "users": [u for u, t in list(scan.targets.items()) if not t.get("via")]}
     return sorted(rows.values(), key=lambda r: -r["created"])
+
+
+def marked_clues(scan_id=None):
+    """What the accounts marked This is mine say, in one scan or in all of them."""
+    rows = []
+    for name in [scan_id] if scan_id else [path.stem for path in SCANS.glob("*.json")] + list(LIVE):
+        scan = LIVE.get(name) or (get_scan(name) if scan_id else None)
+        try:
+            if scan:
+                with scan.lock:
+                    data = json.loads(json.dumps({"targets": scan.targets, "marks": scan.marks, "removed": scan.removed}))
+            else:
+                data = json.loads((SCANS / f"{name}.json").read_text())
+        except (OSError, ValueError):
+            continue
+        rows.append(data)
+    return email_guess.clues(rows)
 
 
 # ---------------------------------------------------------------- web server
@@ -1875,6 +1935,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(LIMITS.status())
         if path == "/api/buster":
             return self.send(BUSTER_KEYS.status())
+        if path == "/api/clues":
+            return self.send(marked_clues())
+        if path.startswith("/api/clues/"):
+            scan = get_scan(path.rsplit("/", 1)[1])
+            return self.send(marked_clues(scan.id)) if scan else self.send({"error": "That scan no longer exists."}, 404)
         if path.startswith("/api/scan/"):
             scan = get_scan(path.rsplit("/", 1)[1])
             if not scan:
@@ -1953,6 +2018,31 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     return self.send({"error": "Could not clear Buster API keys."}, 500)
                 return self.send(BUSTER_KEYS.status())
+            if self.path == "/api/guess":
+                python = venv("emailguesser", "python")
+                if not EMAIL_GUESSER.is_file() or not installed([python]):
+                    return self.send({"error": "emailGuesser isn't installed. The README says how to add it."}, 503)
+                try:
+                    return self.send({"emails": email_guess.guess(python, EMAIL_GUESSER, data)})
+                except ValueError as error:
+                    return self.send({"error": str(error)}, 400)
+                except OSError:
+                    return self.send({"error": "emailGuesser didn't give any guesses."}, 500)
+            if self.path == "/api/check":
+                emails = data.get("emails")
+                if not isinstance(emails, list) or not 1 <= len(emails) <= email_guess.CHECKS_MOST or \
+                        not all(isinstance(email, str) and ADDRESS.fullmatch(email) for email in emails):
+                    return self.send({"error": f"Check 1 to {email_guess.CHECKS_MOST} addresses at a time."}, 400)
+                scan = get_scan(data["id"]) if data.get("id") else Scan()
+                if not scan:
+                    return self.send({"error": "That scan no longer exists."}, 404)
+                if not data.get("id"):
+                    scan.deep, scan.auto, scan.optimize = bool(data.get("deep")), bool(data.get("auto")), bool(data.get("optimize", True))
+                    with LIVE_LOCK:
+                        LIVE[scan.id] = scan
+                if not scan.check_guesses(list(dict.fromkeys(email.lower() for email in emails))):
+                    return self.send({"error": "Guesses are already being checked in this scan."}, 409)
+                return self.send({"id": scan.id})
             action = self.path.rsplit("/", 1)[1]
             account = re.fullmatch(r"/api/(instagram|telegram)/\w+", self.path)
             if account:

@@ -12,6 +12,7 @@ It runs on your own PC. The page is only reachable from that PC, at `http://loca
 - Waits at uncertain accounts until you choose **This is mine**.
 - Starts with a quick pass and lets you decide where to search deeper.
 - Names the data breaches you are listed in and which kinds of data leaked, not the leaked data itself.
+- Guesses which email addresses you may have made from your names and usernames, so you can check old ones you forgot.
 - Exports the results as CSV, and your own numbers as a contacts file.
 - Runs tools again that failed, got no answer or ran out of time.
 
@@ -29,6 +30,16 @@ The tools are not part of this repository. The launcher looks for them in two pl
 |---|---|
 | On the `PATH` | Sherlock, GoSearch, Socialscan, socid-extractor |
 | `~/osint-launcher/venvs/<name>/` | Maigret, User Scanner, Naminter, NExfil, Blackbird, Social Analyzer, Helix, Holehe, mosint, phonsint, Osintgram, Telerecon, and `phone` for Ignorant and Mr.Holmes |
+
+[emailGuesser](https://github.com/WhiteHatInspector/emailGuesser) is behind the **Guess emails** tab. It needs its source and an environment:
+
+```bash
+git clone https://github.com/WhiteHatInspector/emailGuesser ~/osint-launcher/src/emailguesser
+uv venv --python 3.12 ~/osint-launcher/venvs/emailguesser
+uv pip install --python ~/osint-launcher/venvs/emailguesser/bin/python requests beautifulsoup4
+```
+
+Only its guesses are used. The Skype and Have I Been Pwned pages it checks them on no longer work for scripts, so it runs without network. LeakCheck and Socialscan check the guesses instead. An address counts as in use when it is in a data breach or registered on a site. That doesn't make it yours, so its web starts unmarked, also with **Assume all are mine** on.
 
 Blackbird, Mr.Holmes, Osintgram and Telerecon also need their source in `~/osint-launcher/src/`. Keybase and LeakCheck lookups are built in.
 
@@ -64,6 +75,7 @@ Osintgram and Telerecon need a login. Use the connect buttons on the page or `Co
 | **Retry failed** | Runs every tool again that says "Failed" or "No answer". |
 | **Continue** | Runs every tool again that reached its time limit or was cut off. The tool starts over, and gets twice as long if it ran out of time. |
 | **Remove this web**, **Remove this lead** | Takes it off the graph. You can put it back under **Removed**. |
+| **Guess emails** (tab) | Lists addresses you may have made. Pick the full names, usernames and birth years shown by accounts you marked **This is mine**, in the open scan or all scans, or type your own. **Check** looks up to 200 guesses at a time and gives every address that is in use its own web in the open scan. |
 | **Phone numbers** | Lists the numbers in the open scan. Tick the ones that are yours. |
 | **Export contacts** | Saves the ticked numbers as a `.vcf` file for your phone. |
 | **Limits** | Sets how much runs at once, how many pages are opened and how long tools may take. More big tools at once can make a scan slower and miss results. |

@@ -35,6 +35,19 @@ a{color:var(--accent);overflow-wrap:anywhere}
 .buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 dl{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px}
 dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
+nav{display:flex;gap:4px}
+#guesses{position:absolute;inset:0;z-index:1;overflow:auto;background:var(--bg);padding:20px}
+#guesses form{display:grid;gap:18px;max-width:900px;align-items:start}
+#guesses h2{font-size:18px;margin:0}
+#guesses p{margin:0;max-width:75ch}
+#guesses .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;align-items:start}
+#guesses .cols>div{display:grid;gap:8px;min-width:0}
+#guesses label.field{display:grid;gap:4px}
+#guesses label.field input,#guesses textarea{width:100%}
+.picks{display:flex;flex-wrap:wrap;gap:6px;max-height:190px;overflow:auto}
+.picks button{padding:3px 9px;font-size:13px;max-width:100%;overflow-wrap:anywhere;text-align:left}
+#guess-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px 16px}
+#guess-rows label{overflow-wrap:anywhere}
 #empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;pointer-events:none}
 #empty p{max-width:46ch;margin:6px auto;color:var(--dim)}
 #empty strong{font-size:20px;font-weight:600}
@@ -58,6 +71,7 @@ summary{cursor:pointer}
 <body>
 <header>
   <h1>OSINT Web</h1>
+  <nav aria-label="Tabs"><button type="button" id="tab-web" aria-pressed="true">Web</button><button type="button" id="tab-guess" aria-pressed="false">Guess emails</button></nav>
   <form id="form">
     <input id="user" type="text" placeholder="Your username or Instagram link" aria-label="Username or Instagram profile link" autocomplete="off" spellcheck="false" maxlength="200">
     <input id="email" type="text" inputmode="email" placeholder="Your email (optional)" aria-label="Your email, optional" autocomplete="off" spellcheck="false" maxlength="120">
@@ -85,6 +99,26 @@ summary{cursor:pointer}
 <main>
   <canvas id="web" aria-label="Web of leads. Use List view for a text version."></canvas>
   <div id="list" hidden></div>
+  <div id="guesses" hidden>
+    <form id="guess-form">
+      <div style="display:grid;gap:6px"><h2>Guess emails</h2>
+      <p class="dim">Lists addresses you may have made from your names and usernames, with emailGuesser. Click what the accounts you marked This is mine show, or type your own. Then check them: every guess that is in use gets its own web in the open scan, unmarked until you say it's yours. A new scan starts if none is open.</p></div>
+      <label><input id="guess-all" type="checkbox"> Use marked accounts from all past scans</label>
+      <div class="cols">
+        <div><label class="field">Full names, one per line <textarea data-g="names" rows="4" spellcheck="false" autocomplete="off"></textarea></label><div class="picks" data-p="names"></div></div>
+        <div><label class="field">Usernames, one per line <textarea data-g="usernames" rows="4" spellcheck="false" autocomplete="off"></textarea></label><div class="picks" data-p="usernames"></div></div>
+        <div><label class="field">Birth years, one per line <textarea data-g="years" rows="4" spellcheck="false" autocomplete="off"></textarea></label><div class="picks" data-p="years"></div></div>
+      </div>
+      <div class="cols">
+        <label class="field">Domains <input data-g="domains" type="text" value="gmail.com" autocomplete="off" spellcheck="false" maxlength="400"></label>
+        <label class="field">Extra formats (optional) <input data-g="formats" type="text" placeholder="f!!.last!!99, first!!-last!!" autocomplete="off" spellcheck="false" maxlength="600"><span class="dim">first!! and last!! are your names, f!! and l!! their first letters.</span></label>
+      </div>
+      <div class="buttons" style="margin:0"><button class="main" id="guess-go">Guess</button><button type="button" id="guess-check" disabled>Check and add the ones in use</button><button type="button" id="guess-scan" disabled>Add ticked without checking</button></div>
+      <p id="guess-status" role="status" class="dim"></p>
+      <input id="guess-find" type="search" placeholder="Find an address" aria-label="Find an address" hidden>
+      <div id="guess-rows"></div>
+    </form>
+  </div>
   <div id="empty"><strong>See where your username turns up</strong><p>Enter your username for a quick pass that finds your accounts and shows which can lead to an email address or phone number. Then search deeper where it pays off. Add your email to also see which sites it is registered on. Mark the accounts that are yours, and it builds on from them.</p></div>
 </main>
 <aside>
@@ -624,7 +658,7 @@ function list() {
   }
   $("list").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...["Type", "Lead", "Match", "Found by or on", ""].map(h => el("th", {textContent:h})))), body));
 }
-function refresh() { build(); panel(); info(); list(); paintNumbers(); }
+function refresh() { build(); panel(); info(); list(); paintNumbers(); guessTab.sync(); }
 
 /* ---------- scans ---------- */
 let timer = null;
@@ -666,7 +700,7 @@ $("form").onsubmit = e => {
 };
 
 /* Your own email can join a scan that began with one username. Scans of several profiles have no single owner. */
-function oneStart() { return !!scan && scan.targets.filter(t => !t.via && !t.user.includes("@") && !t.user.startsWith("+")).length < 2; }
+function oneStart() { return !!scan }
 $("add-email").onclick = async () => {
   const email = $("email").value.trim(), b = $("add-email"), present = () => scan.targets.some(t => t.user.toLowerCase() === email.toLowerCase());
   if (!email) { $("email").focus(); return fail(new Error("Type your email first.")); }
@@ -676,6 +710,127 @@ $("add-email").onclick = async () => {
   if (scan && present()) $("email").value = "";
   b.disabled = false;
 };
+
+/* ---------- Guess emails tab ---------- */
+const guessTab = (() => {
+  const MOST = 12, SHOWN = 300, CHECKS = 200, tab = $("guesses"), rows = $("guess-rows"), status = $("guess-status"), find = $("guess-find"), scanIt = $("guess-scan"), all = $("guess-all");
+  const field = name => tab.querySelector(`[data-g=${name}]`);
+  const NONE = {names:"No full names on marked accounts.", usernames:"No marked accounts yet.", years:"No birth dates in their bios."};
+  let emails = [], picked = new Set(), checked = new Set(), hits = new Set(), busy = false, seen = null, told = null, clues = {names:[], usernames:[], years:[]};
+  const say = (t, bad) => { status.textContent = t; status.style.color = bad ? "var(--danger)" : ""; };
+  const lines = name => field(name).value.split("\n").map(l => l.trim()).filter(Boolean);
+  const has = (name, value) => lines(name).some(l => l.toLowerCase() === value.toLowerCase());
+  function paintPicks(name) {
+    const box = tab.querySelector(`[data-p=${name}]`);
+    if (!clues[name].length) return box.replaceChildren(el("span", {className:"dim", textContent:NONE[name]}));
+    box.replaceChildren(...clues[name].map(c => {
+      const b = el("button", {type:"button", textContent:c.value, title:"Seen: " + c.from.slice(0, 6).join("; ")});
+      b.setAttribute("aria-pressed", has(name, c.value));
+      b.onclick = () => {
+        const on = has(name, c.value), rest = lines(name).filter(l => l.toLowerCase() !== c.value.toLowerCase());
+        field(name).value = (on ? rest : [...rest, c.value]).join("\n");
+        b.setAttribute("aria-pressed", !on);
+      };
+      return b;
+    }));
+  }
+  /* Follows the open scan: marking another account adds what it shows. */
+  async function sync() {
+    progress();
+    if (tab.hidden) return;
+    const mine = scan ? scan.targets.flatMap(t => t.sites.filter(s => s.mark === "yes").map(s => s.ref)) : [];
+    const key = JSON.stringify([all.checked || !scanId ? "" : scanId, mine]);
+    update();
+    if (key === seen) return;
+    seen = key;
+    try {
+      const data = await api(all.checked || !scanId ? "clues" : "clues/" + scanId);
+      if (key !== seen) return;
+      clues = data;
+      Object.keys(clues).forEach(paintPicks);
+    } catch (e) { seen = null; say(e.message, true); }
+  }
+  function progress() {
+    const g = scan && scan.guessing, key = g && `${scan.id} ${g.checked.length} ${g.total} ${g.running}`;
+    if (!g || key === told) return;
+    told = key;
+    g.checked.forEach(e => checked.add(e)); g.hits.forEach(e => hits.add(e));
+    const left = emails.filter(e => !checked.has(e)).length;
+    say(`${g.running ? "Checking" : "Checked"} ${g.checked.length} of ${g.total}: ${g.hits.length} in use and added to the webs.` +
+      (g.unsure ? ` ${g.unsure} got no answer, so they were left out.` : "") + (!g.running && left ? ` ${left} guesses aren't checked yet.` : ""));
+    paint();
+  }
+  const checking = () => !!(scan && scan.guessing && scan.guessing.running);
+  /* The ticked guesses, or else everything that hasn't been checked. */
+  const toCheck = () => (picked.size ? [...picked] : emails.filter(e => !checked.has(e) && !inScan(e))).slice(0, CHECKS);
+  const inScan = e => !!scan && scan.targets.some(t => t.user.toLowerCase() === e);
+  function update() {  // keeps the boxes in place, so the keyboard focus isn't lost
+    for (const c of rows.querySelectorAll("input")) c.disabled = busy || inScan(c.value) || (!c.checked && picked.size >= MOST);
+    $("guess-go").disabled = busy;
+    scanIt.disabled = busy || !picked.size;
+    const n = busy || checking() ? 0 : toCheck().length;
+    $("guess-check").disabled = !n;
+    $("guess-check").textContent = checking() ? "Checking…" : n ? `Check ${n} and add the ones in use` : "Check and add the ones in use";
+    all.disabled = !scanId;
+  }
+  function paint() {
+    const q = find.value.trim().toLowerCase(), match = emails.filter(e => e.includes(q));
+    find.hidden = emails.length < 9;
+    rows.replaceChildren(...match.slice(0, SHOWN).map(e => {
+      const c = el("input", {type:"checkbox", value:e, checked:picked.has(e)});
+      c.onchange = () => { c.checked ? picked.add(e) : picked.delete(e); update(); };
+      return el("label", {}, c, el("span", {textContent:e + (inScan(e) ? " (in this scan)" : hits.has(e) ? " (in use)" : checked.has(e) ? " (no hit)" : "")}));
+    }), ...(match.length > SHOWN ? [el("span", {className:"dim", textContent:`Showing ${SHOWN} of ${match.length}. Use the search box.`})] : []));
+    update();
+  }
+  function show(on) {
+    tab.hidden = !on;
+    $("tab-guess").setAttribute("aria-pressed", on); $("tab-web").setAttribute("aria-pressed", !on);
+    if (on) sync();
+  }
+  $("tab-guess").onclick = () => show(true);
+  $("tab-web").onclick = () => show(false);
+  for (const b of [$("view"), $("fit")]) b.addEventListener("click", () => show(false));
+  for (const name of Object.keys(clues)) field(name).oninput = () => paintPicks(name);
+  all.onchange = sync;
+  find.oninput = paint;
+  $("guess-form").onsubmit = async e => {
+    e.preventDefault();
+    if (busy) return;
+    busy = true; emails = []; picked = new Set(); checked = new Set(); hits = new Set(); find.value = ""; paint(); say("Guessing…");
+    try {
+      emails = (await api("guess", Object.fromEntries([...tab.querySelectorAll("[data-g]")].map(f => [f.dataset.g, f.value])))).emails;
+      say(`${emails.length} guesses. Checking takes about a second and a half each, ${CHECKS} at a time. Tick some to check only those.`);
+    } catch (x) { say(x.message, true); }
+    busy = false; paint();
+  };
+  $("guess-check").onclick = async () => {
+    const list = toCheck();
+    busy = true; update(); say("Starting…");
+    try {
+      const was = scanId, r = await api("check", {id:was || undefined, emails:list, deep:$("deep").checked, auto:$("auto").checked, optimize:$("optimize").checked});
+      picked = new Set(); told = null;
+      if (r.id === was) await load(true); else { open(r.id); history(); }
+    } catch (x) { say(x.message, true); }
+    busy = false; paint();
+  };
+  scanIt.onclick = async () => {
+    busy = true; update(); say("Starting…");
+    const was = scanId;
+    let id = was || undefined, ok = true;
+    try {
+      for (const email of [...picked]) {
+        id = (await api("start", {username:"", email, deep:$("deep").checked, auto:$("auto").checked, optimize:$("optimize").checked, id})).id;
+        picked.delete(email);
+      }
+      say("");
+    } catch (x) { ok = false; say(x.message, true); }
+    if (id) { if (id === was) { autoFit = true; await load(true); } else open(id); history(); }
+    busy = false; paint();
+    if (ok) show(false);
+  };
+  return {sync};
+})();
 
 /* ---------- Instagram import ---------- */
 function instaHandle(url) {
@@ -975,7 +1130,7 @@ let page = null;
 async function checkPage() {
   try {
     const text = await (await fetch("/")).text();
-    if (page !== null && text !== page && !$("user").value && !$("email").value && !document.querySelector("dialog[open]")) {
+    if (page !== null && text !== page && !$("user").value && !$("email").value && $("guesses").hidden && !document.querySelector("dialog[open]")) {
       if (scanId) sessionStorage.setItem("open", scanId);
       return location.reload();
     }
